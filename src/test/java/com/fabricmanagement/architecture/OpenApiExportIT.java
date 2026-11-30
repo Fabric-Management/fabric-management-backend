@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fabricmanagement.common.infrastructure.security.PermissionKey;
 import com.fabricmanagement.testsupport.AbstractIntegrationTest;
+import com.fabricmanagement.testsupport.OpenApiYaml;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import java.io.File;
@@ -24,6 +25,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
 public class OpenApiExportIT extends AbstractIntegrationTest {
+
+  private static final YAMLMapper YAML = OpenApiYaml.mapper();
 
   private static final String SCHEMA_REF_PREFIX = "#/components/schemas/";
 
@@ -195,7 +198,7 @@ public class OpenApiExportIT extends AbstractIntegrationTest {
     assertThat(generatedSpec).doesNotContainPattern("(?m)^    [A-Za-z][A-Za-z0-9]*_1:$");
 
     Map<String, Object> generatedDocument =
-        new YAMLMapper().readValue(generatedSpec, new TypeReference<Map<String, Object>>() {});
+        YAML.readValue(generatedSpec, new TypeReference<Map<String, Object>>() {});
     assertValidationContracts(generatedDocument);
     assertPermissionCatalogueContract(generatedDocument);
     assertOnboardingCompanyAuthorityContract(generatedDocument);
@@ -211,10 +214,11 @@ public class OpenApiExportIT extends AbstractIntegrationTest {
     assertPagedResponsesAreComplete(generatedDocument);
     assertCollectionReportNullsAreRequired(generatedDocument);
     assertReceiptChequeContract(generatedDocument);
+    assertFiberTestCatalogueContract(generatedDocument);
 
     // Red probe uses a separate copy: the actual export must never contain the mutated value.
     Map<String, Object> corruptedDocument =
-        new YAMLMapper().readValue(generatedSpec, new TypeReference<Map<String, Object>>() {});
+        YAML.readValue(generatedSpec, new TypeReference<Map<String, Object>>() {});
     mapAt(corruptedDocument, "components", "schemas", "PermissionKey")
         .put("enum", List.of("sales:teleport"));
     assertThatThrownBy(() -> assertPermissionCatalogueContract(corruptedDocument))
@@ -369,6 +373,50 @@ public class OpenApiExportIT extends AbstractIntegrationTest {
     }
   }
 
+  private void assertFiberTestCatalogueContract(Map<String, Object> document) {
+    String tests = "/api/v1/production/quality/fiber-tests";
+    for (String catalogue : List.of("/standards", "/laboratories")) {
+      var operation = mapAt(document, "paths", tests + catalogue, "get");
+      @SuppressWarnings("unchecked")
+      var parameters = (List<Map<String, Object>>) operation.get("parameters");
+      assertThat(parameters)
+          .extracting(parameter -> parameter.get("name"))
+          .containsExactlyInAnyOrder("search", "page", "size");
+      for (var parameter : parameters) {
+        assertThat(parameter).containsEntry("in", "query").doesNotContainEntry("required", true);
+        String type = "search".equals(parameter.get("name")) ? "string" : "integer";
+        assertThat(mapAt(parameter, "schema")).containsEntry("type", type);
+      }
+    }
+    assertThat(mapAt(document, "paths", tests + "/standards", "get", "responses"))
+        .containsKeys("200", "403", "422");
+    assertThat(mapAt(document, "paths", tests + "/standards", "post", "responses"))
+        .containsKeys("201", "403", "409");
+    assertThat(mapAt(document, "paths", tests + "/standards/{id}", "patch", "responses"))
+        .containsKeys("200", "404");
+    assertThat(mapAt(document, "paths", tests + "/standards/{id}/deactivate", "post", "responses"))
+        .containsKeys("204", "404");
+    assertThat(mapAt(document, "paths", tests + "/laboratories", "get", "responses"))
+        .containsKeys("200", "403", "422");
+    assertThat(mapAt(document, "paths", tests + "/laboratories", "post", "responses"))
+        .containsKeys("200", "403", "404", "409");
+    assertThat(
+            mapAt(document, "paths", tests + "/laboratories/{id}/deactivate", "post", "responses"))
+        .containsKeys("204", "404");
+    assertThat(mapAt(document, "paths", tests, "post", "responses")).containsKeys("201", "404");
+
+    var request = mapAt(document, "components", "schemas", "CreateFiberTestResultRequest");
+    assertThat(mapAt(request, "properties", "laboratoryId")).containsEntry("format", "uuid");
+    assertThat(mapAt(request, "properties", "testStandardId")).containsEntry("format", "uuid");
+    assertThat(String.valueOf(request.get("required")))
+        .doesNotContain("laboratoryId", "testStandardId");
+    assertThat(mapAt(document, "components", "schemas", "FiberTestResultDto", "properties"))
+        .containsKeys("laboratoryId", "testStandardId", "testStandardName", "testStandardRevision");
+    assertThat(allowsNull(schemaProperty(document, "FiberTestStandardDto", "revision")))
+        .as("Fibre test standard revision permits null")
+        .isTrue();
+  }
+
   /**
    * PAYMENT-PLAN-16 S3: a handover is the cheque lines of a receipt (COL-D-074). No handover path,
    * schema or resource type remains; cheques lead back to their receipt.
@@ -489,7 +537,7 @@ public class OpenApiExportIT extends AbstractIntegrationTest {
   /** The union guard rejects a member that composes its root again (the original defect). */
   private void assertDiscriminatedUnionRedProbe(String generatedSpec) throws Exception {
     Map<String, Object> corrupted =
-        new YAMLMapper().readValue(generatedSpec, new TypeReference<Map<String, Object>>() {});
+        YAML.readValue(generatedSpec, new TypeReference<Map<String, Object>>() {});
     Map<String, Object> review = mapAt(corrupted, "components", "schemas", "OnboardingReviewStep");
     review.put("allOf", List.of(Map.of("$ref", SCHEMA_REF_PREFIX + "OnboardingStepPayload")));
     assertThatThrownBy(() -> assertDiscriminatedUnionsAreClosed(corrupted))
@@ -1269,7 +1317,7 @@ public class OpenApiExportIT extends AbstractIntegrationTest {
   }
 
   private static Map<String, Object> parse(String spec) throws Exception {
-    return new YAMLMapper().readValue(spec, new TypeReference<Map<String, Object>>() {});
+    return YAML.readValue(spec, new TypeReference<Map<String, Object>>() {});
   }
 
   private Map<String, Object> schemaProperty(

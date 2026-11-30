@@ -9,8 +9,8 @@ import com.fabricmanagement.sales.salesorder.app.SalesOrderEditProperties;
 import com.fabricmanagement.sales.salesorder.domain.requirement.RequirementFacet;
 import com.fabricmanagement.sales.salesorder.domain.requirement.RequirementFacetValue;
 import com.fabricmanagement.sales.salesorder.domain.requirement.RequirementProfileSamples;
+import com.fabricmanagement.testsupport.OpenApiYaml;
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -101,7 +101,7 @@ class SalesOrderEditOpenApiIT extends SalesOrderEditItSupport {
             .getResponse()
             .getContentAsString(StandardCharsets.UTF_8);
     assertThat(yaml).contains("openapi: 3.1");
-    document = new YAMLMapper().readValue(yaml, new TypeReference<Map<String, Object>>() {});
+    document = OpenApiYaml.mapper().readValue(yaml, new TypeReference<Map<String, Object>>() {});
     assertThat(document.get("openapi")).isEqualTo("3.1.0");
   }
 
