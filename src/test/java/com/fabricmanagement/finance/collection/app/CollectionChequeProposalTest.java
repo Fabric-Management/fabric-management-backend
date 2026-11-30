@@ -1,12 +1,15 @@
 package com.fabricmanagement.finance.collection.app;
 
-import static com.fabricmanagement.finance.collection.dto.ChequeHandoverDtos.*;
+import static com.fabricmanagement.finance.collection.dto.CollectionReceiptChequeDtos.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.fabricmanagement.finance.collection.app.CollectionChequeProposal.Application;
+import com.fabricmanagement.finance.collection.app.CollectionChequeProposal.Line;
 import com.fabricmanagement.finance.collection.domain.CollectionObligation;
 import com.fabricmanagement.finance.collection.domain.CollectionTypes.DrawerKind;
 import com.fabricmanagement.finance.collection.domain.CollectionTypes.Kind;
 import com.fabricmanagement.finance.collection.domain.CollectionTypes.Method;
+import com.fabricmanagement.finance.collection.dto.CollectionReceiptDtos.LineIntent;
 import com.fabricmanagement.finance.collection.security.CollectionAccessService.Reach;
 import com.fabricmanagement.platform.user.domain.DataScope;
 import java.math.BigDecimal;
@@ -39,14 +42,14 @@ class CollectionChequeProposalTest {
                     row("1", "3000", MARCH),
                     row("2", "3000", DECEMBER),
                     row("3", "4100", MARCH),
-                    new PreviewRowInput(
+                    new Line(
                         "4",
                         "CH-4",
                         "EUR",
                         money("60"),
                         DECEMBER,
                         DrawerKind.ENDORSED,
-                        RowIntent.AUTO,
+                        LineIntent.AUTO,
                         List.of())),
                 List.of(first, second, euro),
                 Set.of())
@@ -68,24 +71,24 @@ class CollectionChequeProposalTest {
     var first = candidate(ORDER, "SO-001", "GBP", "500", DECEMBER);
     var second = candidate(UUID.randomUUID(), "SO-002", "GBP", "100", MARCH);
     var fixed =
-        new PreviewRowInput(
+        new Line(
             "2",
             "CH-2",
             "GBP",
             money("500"),
             MARCH,
             DrawerKind.OWN,
-            RowIntent.FIXED,
-            List.of(new ApplicationInput(first.id(), money("400"))));
+            LineIntent.FIXED,
+            List.of(new Application(first.id(), money("400"))));
     var none =
-        new PreviewRowInput(
+        new Line(
             "3",
             "CH-3",
             "GBP",
             money("200"),
             DECEMBER,
             DrawerKind.ENDORSED,
-            RowIntent.NONE,
+            LineIntent.NONE,
             List.of());
     var proposal =
         new CollectionChequeProposal(
@@ -114,25 +117,24 @@ class CollectionChequeProposalTest {
   void excludesIncompleteRowsAndWarnsOnTrimmedDuplicatesWithNoAllocation() {
     var rows =
         List.of(
-            new PreviewRowInput(
+            new Line(
                 "1",
                 " CH-51  ",
                 "GBP",
                 money("300"),
                 DECEMBER,
                 DrawerKind.OWN,
-                RowIntent.NONE,
+                LineIntent.NONE,
                 List.of()),
-            new PreviewRowInput(
-                "2", "CH-51", "GBP", null, MARCH, DrawerKind.OWN, RowIntent.NONE, List.of()),
-            new PreviewRowInput(
+            new Line("2", "CH-51", "GBP", null, MARCH, DrawerKind.OWN, LineIntent.NONE, List.of()),
+            new Line(
                 "3",
                 "CH-52",
                 "GBP",
                 money("100"),
                 DECEMBER,
                 DrawerKind.ENDORSED,
-                RowIntent.NONE,
+                LineIntent.NONE,
                 List.of()));
     var preview =
         new CollectionChequeProposal(
@@ -164,7 +166,7 @@ class CollectionChequeProposalTest {
     var limited =
         new CollectionChequeProposal(List.of(row("1", "501", DECEMBER)), candidates, Set.of())
             .result(List.of());
-    assertThat(limited.notice()).isEqualTo(PreviewNotice.CHEQUE_HANDOVER_APPLICATION_LIMIT);
+    assertThat(limited.notice()).isEqualTo(PreviewNotice.RECEIPT_ALLOCATION_LIMIT);
     assertThat(limited.rows().getFirst().applications()).hasSize(500);
     assertThat(limited.rows().getFirst().unallocatedAmount()).isEqualTo("1.00");
     assertThat(limited.candidates().getFirst().truncated()).isTrue();
@@ -189,15 +191,15 @@ class CollectionChequeProposalTest {
             .mapToObj(i -> candidate(ORDER, "SO-001", "GBP", "1", DECEMBER))
             .toList();
     var fixed =
-        new PreviewRowInput(
+        new Line(
             "2",
             "CH-2",
             "GBP",
             money("1"),
             null,
             DrawerKind.OWN,
-            RowIntent.FIXED,
-            List.of(new ApplicationInput(candidates.getFirst().id(), money("1"))));
+            LineIntent.FIXED,
+            List.of(new Application(candidates.getFirst().id(), money("1"))));
 
     var result =
         new CollectionChequeProposal(
@@ -243,10 +245,10 @@ class CollectionChequeProposalTest {
         .containsExactly(
             new RowWarning(WarningCode.CHEQUE_DUE_AFTER_AGREED_DATE, first.id(), DECEMBER));
 
-    var shortHandover =
+    var shortReceipt =
         new CollectionChequeProposal(
             List.of(row("1", "3000", DECEMBER.minusDays(16))), List.of(first, second), Set.of());
-    assertThat(shortHandover.compare(rows, READ_ALL, facts))
+    assertThat(shortReceipt.compare(rows, READ_ALL, facts))
         .containsExactly(
             new MaturityComparison(
                 ORDER,
@@ -277,8 +279,8 @@ class CollectionChequeProposalTest {
     ReflectionTestUtils.setField(first.row(), "createdBy", ACTOR);
     ReflectionTestUtils.setField(second.row(), "createdBy", ACTOR);
     var none =
-        new PreviewRowInput(
-            "2", "CH-2", "GBP", money("1000"), MARCH, DrawerKind.OWN, RowIntent.NONE, List.of());
+        new Line(
+            "2", "CH-2", "GBP", money("1000"), MARCH, DrawerKind.OWN, LineIntent.NONE, List.of());
     var february = LocalDate.of(2027, 2, 23);
     var draft =
         new CollectionChequeProposal(
@@ -343,9 +345,9 @@ class CollectionChequeProposalTest {
     return new CollectionChequeProposal.Candidate(row, number, money(amount));
   }
 
-  private static PreviewRowInput row(String key, String amount, LocalDate due) {
-    return new PreviewRowInput(
-        key, "CH-" + key, "GBP", money(amount), due, DrawerKind.OWN, RowIntent.AUTO, List.of());
+  private static Line row(String key, String amount, LocalDate due) {
+    return new Line(
+        key, "CH-" + key, "GBP", money(amount), due, DrawerKind.OWN, LineIntent.AUTO, List.of());
   }
 
   private static PreviewApplication application(

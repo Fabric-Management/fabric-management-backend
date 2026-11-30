@@ -59,7 +59,8 @@ public final class PaymentPlanGenerator {
               ? automatic(group.rules(), base, orderDate, scale)
               : manual(group.rows(), scale);
       if (base == null) issues.add(group.currency() + ":BASE_UNKNOWN");
-      if (rows.isEmpty()) issues.add(group.currency() + ":NO_ROWS");
+      // A fully priced currency with nothing to pay needs no plan line (COL-D-085).
+      if (rows.isEmpty() && owes(base, unpriced)) issues.add(group.currency() + ":NO_ROWS");
       if (rows.stream().filter(line -> line.kind() == Kind.DOWN_PAYMENT).count() > 1)
         throw invalid("Only one down payment is allowed per currency");
       BigDecimal planned = BigDecimal.ZERO;
@@ -106,11 +107,28 @@ public final class PaymentPlanGenerator {
         issues.add(group.currency() + ":CHEQUE_SPLIT_WITHOUT_CHEQUE");
       groups.add(result);
     }
-    for (String currency : bases.keySet())
-      if (!currencies.contains(currency)) issues.add(currency + ":PLAN_REQUIRED");
+    // Only a currency with an amount to pay asks for a plan group (COL-D-085).
+    boolean owed = unpriced;
+    for (var total : bases.entrySet()) {
+      if (!owes(total.getValue(), unpriced)) continue;
+      owed = true;
+      if (!currencies.contains(total.getKey())) issues.add(total.getKey() + ":PLAN_REQUIRED");
+    }
     if (unpriced) issues.add("UNPRICED_LINES");
-    if (groups.isEmpty()) issues.add("PLAN_EMPTY");
+    // An order with nothing to pay in any currency may keep an empty plan.
+    if (groups.isEmpty() && (owed || bases.isEmpty())) issues.add("PLAN_EMPTY");
     return new PaymentPlanContent(null, 0, null, groups, issues);
+  }
+
+  /**
+   * Whether a currency total leaves an amount to pay, so the currency needs a payment plan
+   * (COL-D-085). A fully priced order owes nothing in a currency whose total is zero. While any
+   * line has no price the order is not fully priced and every currency still counts: a missing
+   * price is never read as zero. An unknown total counts too. The send capability, the send command
+   * and this generator all use this one test.
+   */
+  public static boolean owes(BigDecimal total, boolean unpricedLines) {
+    return unpricedLines || total == null || total.signum() != 0;
   }
 
   private static List<Line> automatic(

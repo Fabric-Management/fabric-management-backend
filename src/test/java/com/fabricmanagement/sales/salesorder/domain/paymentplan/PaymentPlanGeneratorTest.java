@@ -411,4 +411,75 @@ class PaymentPlanGeneratorTest {
     assertThat(result.ready()).isTrue();
     assertThat(result.currencyGroups().getFirst().ownChequePercent()).isEqualTo(70);
   }
+
+  @Test
+  void aCurrencyWithNothingToPayNeedsNoPlanGroupAndNoPlanLine() {
+    var euro =
+        new PaymentPlanInput.CurrencyInput(
+            "EUR",
+            null,
+            List.of(
+                new PaymentPlanInput.Row(
+                    null,
+                    Kind.INSTALMENT,
+                    new BigDecimal("250.00"),
+                    Method.BANK_TRANSFER,
+                    DateTrigger.EXPLICIT_DATE,
+                    LocalDate.of(2026, 12, 1),
+                    null)));
+    var totals = Map.of("GBP", new BigDecimal("0.00"), "EUR", new BigDecimal("250.00"));
+    var day = LocalDate.of(2026, 11, 24);
+
+    // Fully priced: GBP 0 asks for no group, and an empty GBP group needs no line.
+    assertThat(
+            PaymentPlanGenerator.generate(
+                    new PaymentPlanInput(List.of(euro)), totals, false, day, false)
+                .validationIssues())
+        .isEmpty();
+    assertThat(
+            PaymentPlanGenerator.generate(
+                    new PaymentPlanInput(
+                        List.of(euro, new PaymentPlanInput.CurrencyInput("GBP", null, null))),
+                    totals,
+                    false,
+                    day,
+                    false)
+                .validationIssues())
+        .isEmpty();
+
+    // A line without a price is not a zero price: GBP is asked for again.
+    assertThat(
+            PaymentPlanGenerator.generate(
+                    new PaymentPlanInput(List.of(euro)), totals, true, day, false)
+                .validationIssues())
+        .containsExactlyInAnyOrder("GBP:PLAN_REQUIRED", "UNPRICED_LINES");
+  }
+
+  @Test
+  void anOrderWithNothingToPayInAnyCurrencyMayKeepAnEmptyPlan() {
+    var empty = new PaymentPlanInput(List.of());
+    var day = LocalDate.of(2026, 11, 24);
+    var nothingToPay = Map.of("GBP", new BigDecimal("0.00"));
+
+    assertThat(
+            PaymentPlanGenerator.generate(empty, nothingToPay, false, day, false)
+                .validationIssues())
+        .isEmpty();
+    assertThat(
+            PaymentPlanGenerator.generate(empty, nothingToPay, true, day, false).validationIssues())
+        .containsExactlyInAnyOrder("GBP:PLAN_REQUIRED", "UNPRICED_LINES", "PLAN_EMPTY");
+    // An order with no priced line at all is still an empty plan.
+    assertThat(
+            PaymentPlanGenerator.generate(empty, Map.<String, BigDecimal>of(), false, day, false)
+                .validationIssues())
+        .containsExactly("PLAN_EMPTY");
+  }
+
+  @Test
+  void anAmountToPayIsAnyNonZeroTotalAndEveryTotalWhileALineHasNoPrice() {
+    assertThat(PaymentPlanGenerator.owes(new BigDecimal("0.00"), false)).isFalse();
+    assertThat(PaymentPlanGenerator.owes(new BigDecimal("0.01"), false)).isTrue();
+    assertThat(PaymentPlanGenerator.owes(new BigDecimal("0.00"), true)).isTrue();
+    assertThat(PaymentPlanGenerator.owes(null, false)).isTrue();
+  }
 }

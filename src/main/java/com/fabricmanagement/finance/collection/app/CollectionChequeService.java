@@ -127,8 +127,7 @@ public class CollectionChequeService {
             request.dueOn(),
             request.instrumentReference(),
             drawer,
-            allocations,
-            null);
+            allocations);
     changeReceiptTargets(rows);
     return commands.record(
         request.operationId(),
@@ -148,31 +147,18 @@ public class CollectionChequeService {
       LocalDate dueOn,
       String reference,
       CollectionCheque.Drawer drawer,
-      List<ReceiptApplication> allocations,
-      HandoverPosition position) {
+      List<ReceiptApplication> allocations) {
     var cheque =
         cheques.saveAndFlush(
-            position == null
-                ? CollectionCheque.receive(
-                    evidence.partner(),
-                    currency,
-                    amount,
-                    evidence.receivedOn(),
-                    dueOn,
-                    reference.trim(),
-                    evidence.evidence(),
-                    drawer)
-                : CollectionCheque.receiveInHandover(
-                    evidence.partner(),
-                    currency,
-                    amount,
-                    evidence.receivedOn(),
-                    dueOn,
-                    reference.trim(),
-                    evidence.evidence(),
-                    drawer,
-                    position.id(),
-                    position.ordinal()));
+            CollectionCheque.receive(
+                evidence.partner(),
+                currency,
+                amount,
+                evidence.receivedOn(),
+                dueOn,
+                reference.trim(),
+                evidence.evidence(),
+                drawer));
     for (var allocation : allocations) {
       // Applications made at receipt carry the same evidence as the RECEIVE event.
       applications.save(
@@ -222,8 +208,6 @@ public class CollectionChequeService {
       String evidence) {}
 
   record ReceiptApplication(UUID obligationId, BigDecimal amount) {}
-
-  record HandoverPosition(UUID id, int ordinal) {}
 
   public CollectionCommandReceipt transition(
       UUID chequeId, CollectionRequests.Transition request, UUID actor) {

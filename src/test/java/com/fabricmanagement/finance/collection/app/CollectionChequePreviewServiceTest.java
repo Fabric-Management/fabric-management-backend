@@ -1,16 +1,19 @@
 package com.fabricmanagement.finance.collection.app;
 
-import static com.fabricmanagement.finance.collection.dto.ChequeHandoverDtos.*;
+import static com.fabricmanagement.finance.collection.dto.CollectionReceiptChequeDtos.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
+import com.fabricmanagement.finance.collection.app.CollectionChequeProposal.Application;
+import com.fabricmanagement.finance.collection.app.CollectionChequeProposal.Line;
 import com.fabricmanagement.finance.collection.app.port.CollectionSourcePort;
 import com.fabricmanagement.finance.collection.domain.CollectionObligation;
 import com.fabricmanagement.finance.collection.domain.CollectionTypes.DrawerKind;
 import com.fabricmanagement.finance.collection.domain.CollectionTypes.Method;
 import com.fabricmanagement.finance.collection.domain.exception.CollectionRuleException;
+import com.fabricmanagement.finance.collection.dto.CollectionReceiptDtos.LineIntent;
 import com.fabricmanagement.finance.collection.infra.repository.*;
 import com.fabricmanagement.finance.collection.security.CollectionAccessService;
 import com.fabricmanagement.platform.user.domain.DataScope;
@@ -125,7 +128,9 @@ class CollectionChequePreviewServiceTest {
                 "SO-015"));
     var result =
         preview.preview(
-            new PreviewRequest(partner, null, false, List.of(row("1", RowIntent.AUTO))), actor);
+            new CollectionChequePreviewService.Request(
+                partner, null, false, List.of(row("1", LineIntent.AUTO))),
+            actor);
     assertThat(result.candidates().getFirst().obligations())
         .extracting(Target::obligationId)
         .containsExactly(
@@ -160,19 +165,20 @@ class CollectionChequePreviewServiceTest {
     when(source.orderNumbers(eq(tenant), anyCollection()))
         .thenReturn(Map.of(visible.getOrderId(), "SO-011"));
     var fixed =
-        new PreviewRowInput(
+        new Line(
             "2",
             "CH-2",
             "GBP",
             BigDecimal.ONE,
             date,
             DrawerKind.OWN,
-            RowIntent.FIXED,
-            List.of(new ApplicationInput(hidden.getId(), BigDecimal.ONE)));
+            LineIntent.FIXED,
+            List.of(new Application(hidden.getId(), BigDecimal.ONE)));
 
     var result =
         preview.preview(
-            new PreviewRequest(partner, null, false, List.of(row("1", RowIntent.AUTO), fixed)),
+            new CollectionChequePreviewService.Request(
+                partner, null, false, List.of(row("1", LineIntent.AUTO), fixed)),
             actor);
 
     assertThat(result.candidates().getFirst().obligations())
@@ -209,11 +215,12 @@ class CollectionChequePreviewServiceTest {
                           CollectionObligation::getId, ignored -> open));
             });
     var incomplete =
-        new PreviewRowInput(
-            "1", "CH-1", "GBP", null, date, DrawerKind.OWN, RowIntent.AUTO, List.of());
+        new Line("1", "CH-1", "GBP", null, date, DrawerKind.OWN, LineIntent.AUTO, List.of());
 
     var result =
-        preview.preview(new PreviewRequest(partner, null, false, List.of(incomplete)), actor);
+        preview.preview(
+            new CollectionChequePreviewService.Request(partner, null, false, List.of(incomplete)),
+            actor);
 
     assertThat(result.candidates().getFirst().truncated()).isTrue();
     assertThat(result.candidates().getFirst().obligations()).hasSize(500);
@@ -227,7 +234,8 @@ class CollectionChequePreviewServiceTest {
   void noAllocationDoesNotReadObligationsOrSource() {
     var result =
         preview.preview(
-            new PreviewRequest(partner, UUID.randomUUID(), true, List.of(row("1", RowIntent.NONE))),
+            new CollectionChequePreviewService.Request(
+                partner, UUID.randomUUID(), true, List.of(row("1", LineIntent.NONE))),
             actor);
     assertThat(result.candidates()).isEmpty();
     assertThat(result.totals().getFirst().unallocatedAmount()).isEqualTo("1.00");
@@ -238,25 +246,30 @@ class CollectionChequePreviewServiceTest {
 
   @Test
   void duplicateKeysAndNonFixedApplicationsAreRejectedBeforeReadingTargets() {
-    var row = row("1", RowIntent.AUTO);
+    var row = row("1", LineIntent.AUTO);
     assertThatThrownBy(
             () ->
-                preview.preview(new PreviewRequest(partner, null, false, List.of(row, row)), actor))
+                preview.preview(
+                    new CollectionChequePreviewService.Request(
+                        partner, null, false, List.of(row, row)),
+                    actor))
         .isInstanceOf(CollectionRuleException.class);
     var contradictory =
-        new PreviewRowInput(
+        new Line(
             "2",
             "CH-2",
             "GBP",
             BigDecimal.ONE,
             date,
             DrawerKind.OWN,
-            RowIntent.NONE,
-            List.of(new ApplicationInput(UUID.randomUUID(), BigDecimal.ONE)));
+            LineIntent.NONE,
+            List.of(new Application(UUID.randomUUID(), BigDecimal.ONE)));
     assertThatThrownBy(
             () ->
                 preview.preview(
-                    new PreviewRequest(partner, null, false, List.of(contradictory)), actor))
+                    new CollectionChequePreviewService.Request(
+                        partner, null, false, List.of(contradictory)),
+                    actor))
         .isInstanceOf(CollectionRuleException.class);
     verifyNoInteractions(obligations, targets, source, cheques);
   }
@@ -268,14 +281,15 @@ class CollectionChequePreviewServiceTest {
     assertThatThrownBy(
             () ->
                 preview.preview(
-                    new PreviewRequest(partner, null, false, List.of(row("1", RowIntent.NONE))),
+                    new CollectionChequePreviewService.Request(
+                        partner, null, false, List.of(row("1", LineIntent.NONE))),
                     actor))
         .isInstanceOf(AccessDeniedException.class);
     verifyNoInteractions(obligations, targets, source, cheques);
   }
 
-  private PreviewRowInput row(String key, RowIntent intent) {
-    return new PreviewRowInput(
+  private Line row(String key, LineIntent intent) {
+    return new Line(
         key, "CH-" + key, "GBP", BigDecimal.ONE, date, DrawerKind.OWN, intent, List.of());
   }
 

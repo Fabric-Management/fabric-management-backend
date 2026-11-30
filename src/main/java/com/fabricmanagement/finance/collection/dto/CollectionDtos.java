@@ -67,6 +67,7 @@ public final class CollectionDtos {
         "refundPendingAmount",
         "kind",
         "method",
+        "requiresMethodConfirmation",
         "awaitsConfirmationDate",
         "cancelled",
         "status",
@@ -103,6 +104,11 @@ public final class CollectionDtos {
           String refundPendingAmount,
       Kind kind,
       Method method,
+      @Schema(
+              description =
+                  "Money other than a cheque counted against this instalment needs the user's"
+                      + " explicit confirmation (COL-D-079)")
+          boolean requiresMethodConfirmation,
       @Schema(nullable = true) LocalDate expectedDate,
       @Schema(nullable = true) LocalDate plannedChequePaymentDate,
       boolean awaitsConfirmationDate,
@@ -250,8 +256,9 @@ public final class CollectionDtos {
       List<Application> applications,
       List<Capability> capabilities,
       List<String> warnings,
-      @Schema(nullable = true) UUID handoverId,
-      @Schema(nullable = true) String handoverNumber) {}
+      @Schema(nullable = true, description = "The receipt that recorded the cheque (COL-D-081)")
+          UUID receiptId,
+      @Schema(nullable = true) String receiptNumber) {}
 
   @Schema(
       name = "FinanceCollectionChequeApplicationDto",
@@ -345,7 +352,10 @@ public final class CollectionDtos {
                   "Invoice allocations of the same payment; information only, not subtracted")
           String invoiceAllocatedAmount,
       @Schema(nullable = true, description = "The cleared cheque this payment is the clearing of")
-          UUID clearedChequeId) {}
+          UUID clearedChequeId,
+      @Schema(nullable = true, description = "The receipt this payment was recorded on")
+          UUID receiptId,
+      @Schema(nullable = true) String receiptNumber) {}
 
   @Schema(
       name = "FinanceCollectionHeldChequeDto",
@@ -374,8 +384,9 @@ public final class CollectionDtos {
       @Schema(type = "string") String amount,
       @Schema(type = "string") String appliedAmount,
       @Schema(type = "string") String availableAmount,
-      @Schema(nullable = true) UUID handoverId,
-      @Schema(nullable = true) String handoverNumber) {}
+      @Schema(nullable = true, description = "The receipt that recorded the cheque (COL-D-081)")
+          UUID receiptId,
+      @Schema(nullable = true) String receiptNumber) {}
 
   @Schema(
       name = "FinanceCollectionChequeEventApplicationDto",
@@ -400,8 +411,7 @@ public final class CollectionDtos {
       })
   public record Result(
       UUID operationId,
-      @Schema(allowableValues = {"OBLIGATION", "CHEQUE", "PAYMENT", "CHEQUE_HANDOVER"})
-          String resourceType,
+      @Schema(allowableValues = {"OBLIGATION", "CHEQUE", "PAYMENT", "RECEIPT"}) String resourceType,
       UUID resourceId,
       long resourceVersion,
       @Schema(nullable = true) UUID paymentId,

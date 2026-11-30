@@ -4,8 +4,8 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static org.assertj.core.api.Assertions.*;
 
 import com.fabricmanagement.finance.collection.api.controller.CollectionChequeDrawerController;
-import com.fabricmanagement.finance.collection.api.controller.CollectionChequeHandoverController;
 import com.fabricmanagement.finance.collection.api.controller.CollectionController;
+import com.fabricmanagement.finance.collection.api.controller.CollectionReceiptController;
 import com.fabricmanagement.sales.salesorder.domain.event.SalesOrderPaymentPlanAgreedEvent;
 import com.fabricmanagement.sales.salesorder.domain.event.SalesOrderPaymentPlanCancelledEvent;
 import com.fabricmanagement.sales.salesorder.domain.event.SalesOrderPaymentPlanRevisedEvent;
@@ -95,8 +95,7 @@ class CollectionArchTest {
             "refunds",
             "customerAvailability");
     var reversals = Set.of("reverse", "cancelRefund");
-    for (var controller :
-        List.of(CollectionController.class, CollectionChequeHandoverController.class)) {
+    for (var controller : List.of(CollectionController.class, CollectionReceiptController.class)) {
       for (var method : controller.getDeclaredMethods()) {
         if (!Modifier.isPublic(method.getModifiers())) continue;
         assertThat(method.getAnnotation(PreAuthorize.class)).isNotNull();

@@ -1,12 +1,14 @@
 package com.fabricmanagement.finance.collection.app;
 
-import static com.fabricmanagement.finance.collection.dto.ChequeHandoverDtos.*;
+import static com.fabricmanagement.finance.collection.dto.CollectionReceiptChequeDtos.*;
 
 import com.fabricmanagement.finance.collection.domain.CollectionAmounts;
 import com.fabricmanagement.finance.collection.domain.CollectionObligation;
 import com.fabricmanagement.finance.collection.domain.CollectionTypes.DrawerKind;
 import com.fabricmanagement.finance.collection.domain.CollectionWeightedDate;
 import com.fabricmanagement.finance.collection.domain.exception.CollectionRuleException;
+import com.fabricmanagement.finance.collection.dto.CollectionReceiptDtos;
+import com.fabricmanagement.finance.collection.dto.CollectionReceiptDtos.LineIntent;
 import com.fabricmanagement.finance.collection.security.CollectionAccessService.Reach;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -22,7 +24,14 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+/**
+ * The proposal and checks for the cheque lines of a receipt (PAYMENT-PLAN-8 rules, COL-D-022 to
+ * COL-D-028): eligibility, proposal in the order entered, duplicate-reference warning, totals with
+ * own and endorsed subtotals, and the maturity comparison.
+ */
 final class CollectionChequeProposal {
+  static final int MAX_APPLICATIONS = CollectionReceiptDtos.MAX_ALLOCATIONS;
+
   private final List<Row> rows;
   private final Map<UUID, Candidate> byId;
   private final Map<String, List<Candidate>> byCurrency;
@@ -31,12 +40,20 @@ final class CollectionChequeProposal {
   private int slots;
   private boolean applicationLimitReached;
 
+  CollectionChequeProposal(List<Line> input, List<Candidate> candidates, Set<Reference> recorded) {
+    this(input, candidates, recorded, MAX_APPLICATIONS);
+  }
+
+  /**
+   * @param budget the allocations the receipt's other lines leave for the cheques, of the 500 one
+   *     receipt may hold
+   */
   CollectionChequeProposal(
-      List<PreviewRowInput> input, List<Candidate> candidates, Set<Reference> recorded) {
+      List<Line> input, List<Candidate> candidates, Set<Reference> recorded, int budget) {
     byId = candidates.stream().collect(Collectors.toMap(Candidate::id, Function.identity()));
     byCurrency = new TreeMap<>();
     input.stream()
-        .filter(row -> row.intent() != RowIntent.NONE && row.currency() != null)
+        .filter(row -> row.intent() != LineIntent.NONE && row.currency() != null)
         .forEach(row -> byCurrency.putIfAbsent(row.currency(), new ArrayList<>()));
     candidates.forEach(
         target -> {
@@ -50,13 +67,13 @@ final class CollectionChequeProposal {
             .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
     rows = input.stream().map(row -> new Row(row, counts, recorded)).toList();
     slots =
-        MAX_APPLICATIONS
+        Math.max(0, budget)
             - rows.stream()
                 .filter(Row::complete)
                 .mapToInt(row -> row.input.applications().size())
                 .sum();
-    rows.stream().filter(row -> row.input.intent() == RowIntent.FIXED).forEach(this::reserve);
-    rows.stream().filter(row -> row.input.intent() == RowIntent.AUTO).forEach(this::propose);
+    rows.stream().filter(row -> row.input.intent() == LineIntent.FIXED).forEach(this::reserve);
+    rows.stream().filter(row -> row.input.intent() == LineIntent.AUTO).forEach(this::propose);
   }
 
   Set<UUID> coveredOrders() {
@@ -161,7 +178,7 @@ final class CollectionChequeProposal {
         .toList();
   }
 
-  Preview result(List<MaturityComparison> maturity) {
+  ChequePreview result(List<MaturityComparison> maturity) {
     var candidates =
         byCurrency.entrySet().stream()
             .map(
@@ -179,12 +196,12 @@ final class CollectionChequeProposal {
         .filter(Row::complete)
         .forEach(
             row -> totals.computeIfAbsent(row.input.currency(), ignored -> new Totals()).add(row));
-    return new Preview(
+    return new ChequePreview(
         candidates,
         rows.stream().map(Row::view).toList(),
         totals.entrySet().stream().map(entry -> entry.getValue().view(entry.getKey())).toList(),
         maturity,
-        applicationLimitReached ? PreviewNotice.CHEQUE_HANDOVER_APPLICATION_LIMIT : null);
+        applicationLimitReached ? PreviewNotice.RECEIPT_ALLOCATION_LIMIT : null);
   }
 
   private static BigDecimal positive(BigDecimal amount, String currency) {
@@ -215,8 +232,26 @@ final class CollectionChequeProposal {
     }
   }
 
+  /** One cheque line as the preview reads it; any field may still be missing. */
+  record Line(
+      String rowKey,
+      String instrumentReference,
+      String currency,
+      BigDecimal amount,
+      LocalDate dueOn,
+      DrawerKind drawerKind,
+      LineIntent intent,
+      List<Application> applications) {
+    Line {
+      applications = applications == null ? List.of() : List.copyOf(applications);
+    }
+  }
+
+  /** A fixed application of a cheque line. */
+  record Application(UUID obligationId, BigDecimal amount) {}
+
   record Reference(String currency, String value) {
-    static Reference of(PreviewRowInput row) {
+    static Reference of(Line row) {
       return row.currency() == null
               || row.instrumentReference() == null
               || row.instrumentReference().isBlank()
@@ -234,7 +269,7 @@ final class CollectionChequeProposal {
   }
 
   private static final class Row {
-    private final PreviewRowInput input;
+    private final Line input;
     private final boolean incomplete;
     private final BigDecimal amount;
     private final List<PreviewApplication> applications = new ArrayList<>();
@@ -243,7 +278,7 @@ final class CollectionChequeProposal {
     private final List<Coverage> covered = new ArrayList<>();
     private BigDecimal unallocated;
 
-    Row(PreviewRowInput input, Map<Reference, Long> counts, Set<Reference> recorded) {
+    Row(Line input, Map<Reference, Long> counts, Set<Reference> recorded) {
       this.input = input;
       incomplete = input.currency() == null || input.amount() == null || input.dueOn() == null;
       amount = incomplete ? null : positive(input.amount(), input.currency());

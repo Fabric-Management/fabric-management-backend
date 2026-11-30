@@ -13,17 +13,25 @@ import static org.mockito.Mockito.when;
 
 import com.fabricmanagement.common.infrastructure.events.DomainEventPublisher;
 import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
+import com.fabricmanagement.platform.communication.app.ContactService;
+import com.fabricmanagement.platform.communication.domain.Contact;
+import com.fabricmanagement.platform.communication.domain.ContactType;
+import com.fabricmanagement.platform.organization.app.OrganizationContactAssignmentService;
+import com.fabricmanagement.platform.organization.domain.OrganizationContact;
 import com.fabricmanagement.platform.tradingpartner.app.TradingPartnerService;
 import com.fabricmanagement.platform.tradingpartner.dto.TradingPartnerDto;
 import com.fabricmanagement.platform.user.domain.SystemUser;
 import com.fabricmanagement.product.core.api.facade.ProductFacade;
 import com.fabricmanagement.product.core.dto.ProductDto;
+import com.fabricmanagement.sales.salesorder.app.DemoSeedPlanAgreement;
 import com.fabricmanagement.sales.salesorder.app.OrderCoverEnrolmentService;
 import com.fabricmanagement.sales.salesorder.app.SalesOrderAccessPolicy;
 import com.fabricmanagement.sales.salesorder.app.SalesOrderService;
 import com.fabricmanagement.sales.salesorder.app.ruleengine.SalesOrderRuleEngine;
 import com.fabricmanagement.sales.salesorder.domain.OrderStatus;
 import com.fabricmanagement.sales.salesorder.domain.SalesOrder;
+import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanInput;
+import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanTypes.Method;
 import com.fabricmanagement.sales.salesorder.dto.CreateSalesOrderRequest;
 import com.fabricmanagement.sales.salesorder.dto.SalesOrderDto;
 import com.fabricmanagement.sales.salesorder.infra.repository.SalesOrderLineRepository;
@@ -54,13 +62,51 @@ class SalesDemoSeederTest {
   @Mock private TradingPartnerService tradingPartnerService;
   @Mock private ProductFacade productFacade;
   @Mock private SalesOrderService salesOrderService;
+  @Mock private DemoSeedPlanAgreement planAgreement;
+  @Mock private ContactService contactService;
+  @Mock private OrganizationContactAssignmentService contactAssignments;
 
   private SalesDemoSeeder seeder;
+
+  /** The contact point each approver's address was given on the customer's card. */
+  private final Map<String, UUID> contactPoints = new LinkedHashMap<>();
 
   @BeforeEach
   void setUp() {
     Clock clock = Clock.fixed(Instant.parse("2026-06-21T10:00:00Z"), ZoneId.of("UTC"));
-    seeder = new SalesDemoSeeder(tradingPartnerService, productFacade, salesOrderService, clock);
+    seeder = seeder(salesOrderService, clock);
+    when(contactService.reuseOrCreateOnboardingContact(any()))
+        .thenAnswer(
+            invocation -> {
+              ContactService.OnboardingContact prepared = invocation.getArgument(0);
+              assertThat(prepared.type()).isEqualTo(ContactType.EMAIL);
+              Contact contact = mock(Contact.class);
+              when(contact.getId())
+                  .thenReturn(
+                      contactPoints.computeIfAbsent(prepared.value(), key -> UUID.randomUUID()));
+              return contact;
+            });
+    when(contactAssignments.ensureOnboardingContact(any(), any(), eq(false)))
+        .thenAnswer(invocation -> mock(OrganizationContact.class));
+  }
+
+  private SalesDemoSeeder seeder(SalesOrderService orders, Clock clock) {
+    return new SalesDemoSeeder(
+        tradingPartnerService,
+        productFacade,
+        orders,
+        planAgreement,
+        contactService,
+        contactAssignments,
+        clock);
+  }
+
+  /** A demo customer as the partner service returns it, with its organisation card. */
+  private static TradingPartnerDto customer() {
+    return TradingPartnerDto.builder()
+        .id(UUID.randomUUID())
+        .organizationId(UUID.randomUUID())
+        .build();
   }
 
   private ProductDto fiber() {
@@ -130,14 +176,10 @@ class SalesDemoSeederTest {
         .createOrder(any());
     ProductDto sharedFiber = fiber();
     when(productFacade.findCanonicalFiberProduct(any())).thenReturn(Optional.of(sharedFiber));
-    when(tradingPartnerService.searchByName(any(), any()))
-        .thenReturn(List.of(TradingPartnerDto.builder().id(UUID.randomUUID()).build()));
+    when(tradingPartnerService.searchByName(any(), any())).thenReturn(List.of(customer()));
     SalesDemoSeeder realFlowSeeder =
-        new SalesDemoSeeder(
-            tradingPartnerService,
-            productFacade,
-            realConfirmation,
-            Clock.fixed(Instant.parse("2026-06-21T10:00:00Z"), ZoneId.of("UTC")));
+        seeder(
+            realConfirmation, Clock.fixed(Instant.parse("2026-06-21T10:00:00Z"), ZoneId.of("UTC")));
 
     realFlowSeeder.seedFor(TENANT_ID);
 
@@ -153,8 +195,7 @@ class SalesDemoSeederTest {
     ProductDto polyester = fiber();
     when(productFacade.findCanonicalFiberProduct("CO")).thenReturn(Optional.of(cotton));
     when(productFacade.findCanonicalFiberProduct("PES")).thenReturn(Optional.of(polyester));
-    when(tradingPartnerService.searchByName(any(), any()))
-        .thenReturn(List.of(TradingPartnerDto.builder().id(UUID.randomUUID()).build()));
+    when(tradingPartnerService.searchByName(any(), any())).thenReturn(List.of(customer()));
     when(salesOrderService.createOrder(any(CreateSalesOrderRequest.class)))
         .thenAnswer(i -> SalesOrderDto.builder().id(UUID.randomUUID()).build());
 
@@ -165,6 +206,70 @@ class SalesDemoSeederTest {
   }
 
   @Test
+  void everySeededOrderCarriesAPlanSalesWroteAndItsCustomersBuyerAgreesIt() {
+    ProductDto sharedFiber = fiber();
+    when(productFacade.findCanonicalFiberProduct(any())).thenReturn(Optional.of(sharedFiber));
+    when(tradingPartnerService.searchByName(any(), any())).thenReturn(List.of(customer()));
+    Map<String, UUID> orders = new LinkedHashMap<>();
+    List<CreateSalesOrderRequest> requests = new java.util.ArrayList<>();
+    when(salesOrderService.createOrder(any(CreateSalesOrderRequest.class)))
+        .thenAnswer(
+            invocation -> {
+              CreateSalesOrderRequest request = invocation.getArgument(0);
+              requests.add(request);
+              UUID id = UUID.randomUUID();
+              orders.put(request.getCustomerReference(), id);
+              return SalesOrderDto.builder().id(id).build();
+            });
+
+    seeder.seedFor(TENANT_ID);
+
+    // One plan group in the order's currency, whose lines add up to the order total.
+    assertThat(requests)
+        .hasSize(3)
+        .allSatisfy(
+            request -> {
+              var line = request.getLines().getFirst();
+              PaymentPlanInput.CurrencyInput group =
+                  request.getPaymentPlan().currencyGroups().getFirst();
+              assertThat(request.getPaymentPlan().currencyGroups()).hasSize(1);
+              assertThat(group.currency()).isEqualTo(line.getCurrency());
+              assertThat(
+                      group.rows().stream()
+                          .map(PaymentPlanInput.Row::amount)
+                          .reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add))
+                  .isEqualByComparingTo(line.getRequestedQty().multiply(line.getUnitPrice()));
+            });
+    // Caledonian: one instalment by bank transfer and one agreed by cheque (COL-D-079).
+    assertThat(requests.getFirst().getCustomerReference()).isEqualTo("SO-DEMO-CAL-001");
+    assertThat(requests.getFirst().getPaymentPlan().currencyGroups().getFirst().rows())
+        .extracting(PaymentPlanInput.Row::method)
+        .containsExactly(Method.BANK_TRANSFER, Method.CHEQUE);
+    assertThat(requests.get(1).getPaymentPlan().currencyGroups().getFirst().rows())
+        .extracting(PaymentPlanInput.Row::method)
+        .containsExactly(Method.BANK_TRANSFER);
+    // Each plan is agreed by the customer's buyer, at the contact point put on the card.
+    verify(planAgreement)
+        .agree(
+            orders.get("SO-DEMO-CAL-001"),
+            "Fiona Campbell",
+            contactPoints.get("fiona.campbell@caledonian-outfitters.example"));
+    verify(planAgreement)
+        .agree(
+            orders.get("SO-DEMO-EUR-001"),
+            "Julia Becker",
+            contactPoints.get("julia.becker@europa-mode.example"));
+    verify(planAgreement)
+        .agree(
+            orders.get("SO-DEMO-GFW-001"),
+            "Sarah Mitchell",
+            contactPoints.get("sarah.mitchell@global-fashion-wear.example"));
+    assertThat(contactPoints).hasSize(3);
+    // The caller's identity is put back; the seeding run itself had none.
+    assertThat(TenantContext.getCurrentUserId()).isNull();
+  }
+
+  @Test
   void skipsWhenTheSharedCottonOrPolyesterIsNotPublished() {
     when(productFacade.findCanonicalFiberProduct(any())).thenReturn(Optional.empty());
 
@@ -172,5 +277,6 @@ class SalesDemoSeederTest {
 
     verify(salesOrderService, never()).createOrder(any());
     verify(salesOrderService, never()).confirmDemoSeedOrder(any());
+    verify(planAgreement, never()).agree(any(), any(), any());
   }
 }

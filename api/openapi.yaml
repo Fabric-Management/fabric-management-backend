@@ -18125,386 +18125,6 @@ paths:
       summary: Read paged expectations with per-currency balances and source freshness
       tags:
       - Finance Collections
-  /api/v1/finance/collections/cheque-handovers:
-    get:
-      description: "The optional number filter matches a full handover number, ignoring\
-        \ case."
-      operationId: listFinanceCollectionChequeHandovers
-      parameters:
-      - in: query
-        name: partnerId
-        required: false
-        schema:
-          type: string
-          format: uuid
-      - in: query
-        name: number
-        required: false
-        schema:
-          type: string
-      - description: Zero-based page index
-        in: query
-        name: page
-        required: false
-        schema:
-          type: integer
-          format: int32
-          default: 0
-          minimum: 0
-      - description: "Page size, capped at 100"
-        in: query
-        name: size
-        required: false
-        schema:
-          type: integer
-          format: int32
-          default: 20
-          maximum: 100
-          minimum: 1
-      responses:
-        "200":
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/ApiResponsePageFinanceCollectionChequeHandoverSummaryDto"
-          description: OK
-        "400":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Bad Request
-        "401":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Unauthorized
-        "403":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Forbidden
-        "404":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Not Found
-        "409":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Conflict
-        "422":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Unprocessable Entity
-        "429":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Too Many Requests
-        "500":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Internal Server Error
-      summary: "Find readable cheque handovers, newest first"
-      tags:
-      - Finance Collections
-    post:
-      operationId: saveFinanceCollectionChequeHandover
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/FinanceCollectionChequeHandoverSaveRequest"
-        required: true
-      responses:
-        "200":
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/ApiResponseFinanceCollectionCommandResult"
-          description: OK
-        "400":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/FinanceCollectionChequeHandoverProblem"
-          description: Invalid handover or cheque row
-        "401":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Unauthorized
-        "403":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Forbidden
-        "404":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Not Found
-        "409":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/FinanceCollectionChequeHandoverProblem"
-          description: "Stale instalments, replay conflict or rejected cheque row"
-        "422":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Unprocessable Entity
-        "429":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Too Many Requests
-        "500":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Internal Server Error
-      summary: Record a numbered cheque handover atomically with replay protection
-      tags:
-      - Finance Collections
-  /api/v1/finance/collections/cheque-handovers/preview:
-    post:
-      operationId: previewFinanceCollectionChequeHandover
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/FinanceCollectionChequeHandoverPreviewRequest"
-        required: true
-      responses:
-        "200":
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/ApiResponseFinanceCollectionChequeHandoverPreviewDto"
-          description: OK
-        "400":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Bad Request
-        "401":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Unauthorized
-        "403":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Forbidden
-        "404":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Not Found
-        "409":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Conflict
-        "422":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Unprocessable Entity
-        "429":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Too Many Requests
-        "500":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Internal Server Error
-      summary: Propose cheque applications and compare maturity without posting or
-        refreshing
-      tags:
-      - Finance Collections
-  /api/v1/finance/collections/cheque-handovers/target-refresh:
-    post:
-      operationId: refreshFinanceCollectionChequeHandoverTargets
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/FinanceCollectionChequeHandoverRefreshRequest"
-        required: true
-      responses:
-        "200":
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/ApiResponseListFinanceCollectionChequeHandoverTargetRefreshDto"
-          description: OK
-        "400":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Bad Request
-        "401":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Unauthorized
-        "403":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Forbidden
-        "404":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: At least one target is missing or outside write scope
-        "409":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Conflict
-        "422":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Unprocessable Entity
-        "429":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Too Many Requests
-        "500":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Internal Server Error
-      summary: Refresh authorised targets from a stale handover without waiting for
-        another command
-      tags:
-      - Finance Collections
-  /api/v1/finance/collections/cheque-handovers/{id}:
-    get:
-      operationId: getFinanceCollectionChequeHandover
-      parameters:
-      - in: path
-        name: id
-        required: true
-        schema:
-          type: string
-          format: uuid
-      responses:
-        "200":
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/ApiResponseFinanceCollectionChequeHandoverDetailDto"
-          description: OK
-        "400":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Bad Request
-        "401":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Unauthorized
-        "403":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Forbidden
-        "404":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: The handover is absent or none of its cheques are readable
-        "409":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Conflict
-        "422":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Unprocessable Entity
-        "429":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Too Many Requests
-        "500":
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Internal Server Error
-      summary: Read a handover's visible cheques in receipt order with original receipt
-        totals
-      tags:
-      - Finance Collections
   /api/v1/finance/collections/cheques:
     post:
       operationId: receiveFinanceCollectionCheque
@@ -19561,6 +19181,391 @@ paths:
                 $ref: "#/components/schemas/ApiProblemDetail"
           description: Internal Server Error
       summary: Reverse a match with effective date and reason; retain its Payment
+      tags:
+      - Finance Collections
+  /api/v1/finance/collections/receipts:
+    get:
+      description: "The number filter matches a whole receipt number, ignoring case;\
+        \ the payment filter finds the receipt one of whose lines recorded that payment."
+      operationId: listFinanceCollectionReceipts
+      parameters:
+      - in: query
+        name: partnerId
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: number
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: paymentId
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - description: Zero-based page index
+        in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 0
+          minimum: 0
+      - description: "Page size, capped at 100"
+        in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          format: int32
+          default: 20
+          maximum: 100
+          minimum: 1
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponsePageFinanceCollectionReceiptSummaryDto"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: "Find readable receipts, newest first"
+      tags:
+      - Finance Collections
+    post:
+      operationId: saveFinanceCollectionReceipt
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceCollectionReceiptSaveRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseFinanceCollectionReceiptOutcomeDto"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/FinanceCollectionReceiptProblem"
+          description: Invalid receipt or receipt line
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/FinanceCollectionReceiptProblem"
+          description: "Stale instalments, replay conflict or a refused receipt line"
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: "Record a numbered receipt with its distribution atomically, with replay\
+        \ protection"
+      tags:
+      - Finance Collections
+  /api/v1/finance/collections/receipts/preview:
+    post:
+      operationId: previewFinanceCollectionReceipt
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceCollectionReceiptPreviewRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseFinanceCollectionReceiptPreviewDto"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: "Propose a receipt's distribution without posting, locking or refreshing"
+      tags:
+      - Finance Collections
+  /api/v1/finance/collections/receipts/target-refresh:
+    post:
+      operationId: refreshFinanceCollectionReceiptTargets
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinanceCollectionReceiptTargetRefreshRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseListFinanceCollectionReceiptTargetRefreshDto"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: At least one target is missing or outside write scope
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: Refresh authorised targets from a stale receipt without waiting for
+        another command
+      tags:
+      - Finance Collections
+  /api/v1/finance/collections/receipts/{id}:
+    get:
+      operationId: getFinanceCollectionReceipt
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseFinanceCollectionReceiptDetailDto"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: The receipt is absent or outside the reader's finance scope
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: Read a receipt with its lines in the order entered and their distributions
       tags:
       - Finance Collections
   /api/v1/finance/collections/refunds/{id}/cancellation:
@@ -69178,42 +69183,6 @@ components:
           type: array
           items:
             type: string
-    ApiResponseFinanceCollectionChequeHandoverDetailDto:
-      type: object
-      properties:
-        data:
-          $ref: "#/components/schemas/FinanceCollectionChequeHandoverDetailDto"
-        error:
-          $ref: "#/components/schemas/ErrorDetail"
-        message:
-          type: string
-        success:
-          type: boolean
-        timestamp:
-          type: string
-          format: date-time
-        warnings:
-          type: array
-          items:
-            type: string
-    ApiResponseFinanceCollectionChequeHandoverPreviewDto:
-      type: object
-      properties:
-        data:
-          $ref: "#/components/schemas/FinanceCollectionChequeHandoverPreviewDto"
-        error:
-          $ref: "#/components/schemas/ErrorDetail"
-        message:
-          type: string
-        success:
-          type: boolean
-        timestamp:
-          type: string
-          format: date-time
-        warnings:
-          type: array
-          items:
-            type: string
     ApiResponseFinanceCollectionChequeOfferDto:
       type: object
       properties:
@@ -69291,6 +69260,60 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/FinanceCollectionDetailDto"
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+        message:
+          type: string
+        success:
+          type: boolean
+        timestamp:
+          type: string
+          format: date-time
+        warnings:
+          type: array
+          items:
+            type: string
+    ApiResponseFinanceCollectionReceiptDetailDto:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/FinanceCollectionReceiptDetailDto"
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+        message:
+          type: string
+        success:
+          type: boolean
+        timestamp:
+          type: string
+          format: date-time
+        warnings:
+          type: array
+          items:
+            type: string
+    ApiResponseFinanceCollectionReceiptOutcomeDto:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/FinanceCollectionReceiptOutcomeDto"
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+        message:
+          type: string
+        success:
+          type: boolean
+        timestamp:
+          type: string
+          format: date-time
+        warnings:
+          type: array
+          items:
+            type: string
+    ApiResponseFinanceCollectionReceiptPreviewDto:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/FinanceCollectionReceiptPreviewDto"
         error:
           $ref: "#/components/schemas/ErrorDetail"
         message:
@@ -70241,13 +70264,13 @@ components:
           type: array
           items:
             type: string
-    ApiResponseListFinanceCollectionChequeHandoverTargetRefreshDto:
+    ApiResponseListFinanceCollectionReceiptTargetRefreshDto:
       type: object
       properties:
         data:
           type: array
           items:
-            $ref: "#/components/schemas/FinanceCollectionChequeHandoverTargetRefreshDto"
+            $ref: "#/components/schemas/FinanceCollectionReceiptTargetRefreshDto"
         error:
           $ref: "#/components/schemas/ErrorDetail"
         message:
@@ -72429,24 +72452,6 @@ components:
           type: array
           items:
             type: string
-    ApiResponsePageFinanceCollectionChequeHandoverSummaryDto:
-      type: object
-      properties:
-        data:
-          $ref: "#/components/schemas/PageFinanceCollectionChequeHandoverSummaryDto"
-        error:
-          $ref: "#/components/schemas/ErrorDetail"
-        message:
-          type: string
-        success:
-          type: boolean
-        timestamp:
-          type: string
-          format: date-time
-        warnings:
-          type: array
-          items:
-            type: string
     ApiResponsePageFinanceCollectionExpectationDto:
       type: object
       properties:
@@ -72470,6 +72475,24 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/PageFinanceCollectionObligationDto"
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+        message:
+          type: string
+        success:
+          type: boolean
+        timestamp:
+          type: string
+          format: date-time
+        warnings:
+          type: array
+          items:
+            type: string
+    ApiResponsePageFinanceCollectionReceiptSummaryDto:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/PageFinanceCollectionReceiptSummaryDto"
         error:
           $ref: "#/components/schemas/ErrorDetail"
         message:
@@ -80691,11 +80714,23 @@ components:
           $ref: "#/components/schemas/CustomerApprovalAction"
         allowed:
           type: boolean
+        currencies:
+          type: array
+          description: "With the reason PAYMENT_PLAN_MISSING, PAYMENT_PLAN_STALE or\
+            \ PAYMENT_PLAN_INCOMPLETE: the order currencies that have an amount to\
+            \ pay and no ready payment plan. It can be empty when the reason belongs\
+            \ to the order as a whole, such as a line without a price. Empty with\
+            \ every other reason."
+          example:
+          - EUR
+          items:
+            type: string
         reason:
           type: string
       required:
       - action
       - allowed
+      - currencies
     CustomerApprovalChannel:
       type: string
       enum:
@@ -84580,6 +84615,16 @@ components:
           format: date
         paymentNumber:
           type: string
+        receiptId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: The receipt this payment was recorded on
+        receiptNumber:
+          type:
+          - string
+          - "null"
         refundHeldAmount:
           type: string
       required:
@@ -84878,15 +84923,6 @@ components:
         dueOn:
           type: string
           format: date
-        handoverId:
-          type:
-          - string
-          - "null"
-          format: uuid
-        handoverNumber:
-          type:
-          - string
-          - "null"
         id:
           type: string
           format: uuid
@@ -84897,6 +84933,16 @@ components:
           format: uuid
         possibleDuplicateReference:
           type: boolean
+        receiptId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: The receipt that recorded the cheque (COL-D-081)
+        receiptNumber:
+          type:
+          - string
+          - "null"
         receivedOn:
           type: string
           format: date
@@ -85020,619 +85066,6 @@ components:
       - receivedOn
       - recordedAt
       - state
-    FinanceCollectionChequeHandoverApplicationInput:
-      type: object
-      properties:
-        amount:
-          type: string
-          example: "1000.00"
-        obligationId:
-          type: string
-          format: uuid
-      required:
-      - amount
-      - obligationId
-    FinanceCollectionChequeHandoverCandidatesDto:
-      type: object
-      properties:
-        currency:
-          type: string
-        obligations:
-          type: array
-          items:
-            $ref: "#/components/schemas/FinanceCollectionChequeHandoverTargetDto"
-        truncated:
-          type: boolean
-      required:
-      - currency
-      - obligations
-      - truncated
-    FinanceCollectionChequeHandoverChequeDto:
-      type: object
-      properties:
-        amount:
-          type: string
-        appliedAmount:
-          type: string
-        corrected:
-          type: boolean
-        currency:
-          type: string
-        drawerKind:
-          anyOf:
-          - $ref: "#/components/schemas/FinanceCollectionChequeDrawerKind"
-          - type: "null"
-        drawerName:
-          type:
-          - string
-          - "null"
-        dueOn:
-          type: string
-          format: date
-        id:
-          type: string
-          format: uuid
-        instrumentReference:
-          type: string
-        ordinal:
-          type: integer
-          format: int32
-        state:
-          $ref: "#/components/schemas/FinanceCollectionChequeState"
-        unappliedAmount:
-          type: string
-      required:
-      - amount
-      - appliedAmount
-      - corrected
-      - currency
-      - dueOn
-      - id
-      - instrumentReference
-      - ordinal
-      - state
-      - unappliedAmount
-    FinanceCollectionChequeHandoverCurrencyTotalDto:
-      type: object
-      properties:
-        averageDueOn:
-          type: string
-          format: date
-        chequeCount:
-          type: integer
-          format: int32
-        currency:
-          type: string
-        endorsedTotal:
-          type: string
-        ownTotal:
-          type: string
-        total:
-          type: string
-        unallocatedAmount:
-          type: string
-      required:
-      - averageDueOn
-      - chequeCount
-      - currency
-      - endorsedTotal
-      - ownTotal
-      - total
-      - unallocatedAmount
-    FinanceCollectionChequeHandoverDetailDto:
-      type: object
-      properties:
-        actorId:
-          type: string
-          format: uuid
-        cheques:
-          type: array
-          items:
-            $ref: "#/components/schemas/FinanceCollectionChequeHandoverChequeDto"
-        evidence:
-          type: string
-        handoverNumber:
-          type: string
-        id:
-          type: string
-          format: uuid
-        occurredAt:
-          type: string
-          format: date-time
-        partial:
-          type: boolean
-          description: At least one cheque is outside the viewer's read scope
-        partnerId:
-          type: string
-          format: uuid
-        reason:
-          type: string
-        receiptTotals:
-          type: array
-          items:
-            $ref: "#/components/schemas/FinanceCollectionChequeHandoverReceiptTotalDto"
-        receivedOn:
-          type: string
-          format: date
-      required:
-      - actorId
-      - cheques
-      - evidence
-      - handoverNumber
-      - id
-      - occurredAt
-      - partial
-      - partnerId
-      - reason
-      - receiptTotals
-      - receivedOn
-    FinanceCollectionChequeHandoverIssueCode:
-      type: string
-      enum:
-      - CHEQUE_AMOUNT_INVALID
-      - CHEQUE_APPLICATION_AMOUNT_INVALID
-      - CHEQUE_APPLICATION_INCOMPATIBLE
-      - CHEQUE_APPLICATION_REQUIRED
-      - CHEQUE_APPLICATION_DUPLICATE
-      - CHEQUE_DRAWER_KIND_REQUIRED
-      - CHEQUE_OVERAPPLICATION
-      - CHEQUE_REFERENCE_REQUIRED
-    FinanceCollectionChequeHandoverMaturityComparisonDto:
-      type: object
-      properties:
-        agreedAmount:
-          type: string
-        agreedAverageDueOn:
-          type:
-          - string
-          - "null"
-          format: date
-        chequeAverageDueOn:
-          type:
-          - string
-          - "null"
-          format: date
-        coveredByHandoverAmount:
-          type: string
-        currency:
-          type: string
-        differenceInDays:
-          type:
-          - integer
-          - "null"
-          format: int64
-        orderId:
-          type: string
-          format: uuid
-        orderNumber:
-          type:
-          - string
-          - "null"
-        partial:
-          type: boolean
-        previouslyCoveredAmount:
-          type: string
-        undatedAmount:
-          type: string
-      required:
-      - agreedAmount
-      - coveredByHandoverAmount
-      - currency
-      - orderId
-      - partial
-      - previouslyCoveredAmount
-      - undatedAmount
-    FinanceCollectionChequeHandoverPreviewApplicationDto:
-      type: object
-      properties:
-        amount:
-          type: string
-        obligationId:
-          type: string
-          format: uuid
-        target:
-          anyOf:
-          - $ref: "#/components/schemas/FinanceCollectionChequeHandoverTargetDto"
-          - type: "null"
-      required:
-      - amount
-      - obligationId
-    FinanceCollectionChequeHandoverPreviewDto:
-      type: object
-      properties:
-        candidates:
-          type: array
-          items:
-            $ref: "#/components/schemas/FinanceCollectionChequeHandoverCandidatesDto"
-        comparisons:
-          type: array
-          items:
-            $ref: "#/components/schemas/FinanceCollectionChequeHandoverMaturityComparisonDto"
-        notice:
-          anyOf:
-          - $ref: "#/components/schemas/FinanceCollectionChequeHandoverPreviewNotice"
-          - type: "null"
-        rows:
-          type: array
-          items:
-            $ref: "#/components/schemas/FinanceCollectionChequeHandoverPreviewRowDto"
-        totals:
-          type: array
-          items:
-            $ref: "#/components/schemas/FinanceCollectionChequeHandoverCurrencyTotalDto"
-      required:
-      - candidates
-      - comparisons
-      - rows
-      - totals
-    FinanceCollectionChequeHandoverPreviewNotice:
-      type: string
-      enum:
-      - CHEQUE_HANDOVER_APPLICATION_LIMIT
-    FinanceCollectionChequeHandoverPreviewRequest:
-      type: object
-      properties:
-        includeOtherObligations:
-          type: boolean
-          default: false
-        partnerId:
-          type: string
-          format: uuid
-        rows:
-          type: array
-          items:
-            $ref: "#/components/schemas/FinanceCollectionChequeHandoverPreviewRowInput"
-          maxItems: 50
-          minItems: 1
-        targetObligationId:
-          type:
-          - string
-          - "null"
-          format: uuid
-      required:
-      - partnerId
-      - rows
-    FinanceCollectionChequeHandoverPreviewRowDto:
-      type: object
-      properties:
-        applications:
-          type: array
-          items:
-            $ref: "#/components/schemas/FinanceCollectionChequeHandoverPreviewApplicationDto"
-        incomplete:
-          type: boolean
-        issues:
-          type: array
-          items:
-            $ref: "#/components/schemas/FinanceCollectionChequeHandoverRowIssueDto"
-        rowKey:
-          type: string
-        unallocatedAmount:
-          type:
-          - string
-          - "null"
-        warnings:
-          type: array
-          items:
-            $ref: "#/components/schemas/FinanceCollectionChequeHandoverRowWarningDto"
-      required:
-      - applications
-      - incomplete
-      - issues
-      - rowKey
-      - warnings
-    FinanceCollectionChequeHandoverPreviewRowInput:
-      type: object
-      properties:
-        amount:
-          type:
-          - string
-          - "null"
-          example: "1000.00"
-        applications:
-          type: array
-          items:
-            $ref: "#/components/schemas/FinanceCollectionChequeHandoverApplicationInput"
-          maxItems: 500
-          minItems: 0
-        currency:
-          type:
-          - string
-          - "null"
-          example: GBP
-          pattern: "[A-Z]{3}"
-        drawerKind:
-          anyOf:
-          - $ref: "#/components/schemas/FinanceCollectionChequeDrawerKind"
-          - type: "null"
-        dueOn:
-          type:
-          - string
-          - "null"
-          format: date
-        instrumentReference:
-          type:
-          - string
-          - "null"
-          maxLength: 100
-          minLength: 0
-        intent:
-          $ref: "#/components/schemas/FinanceCollectionChequeHandoverRowIntent"
-        rowKey:
-          type: string
-          maxLength: 100
-          minLength: 0
-      required:
-      - intent
-      - rowKey
-    FinanceCollectionChequeHandoverProblem:
-      type: object
-      properties:
-        code:
-          type: string
-        detail:
-          type: string
-        obligationIds:
-          type: array
-          description: Changed targets when the code is CHEQUE_HANDOVER_STALE
-          items:
-            type: string
-            format: uuid
-        row:
-          type: integer
-          format: int32
-          description: Zero-based index of the refused cheque row
-        rowKey:
-          type: string
-          description: Client row key when the refusal concerns one cheque
-      required:
-      - code
-      - detail
-    FinanceCollectionChequeHandoverReceiptTotalDto:
-      type: object
-      description: Original RECEIVE evidence of the visible cheques in one currency
-      properties:
-        averageDueOnAtReceipt:
-          type: string
-          format: date
-        chequeCount:
-          type: integer
-          format: int32
-        currency:
-          type: string
-        totalRecordedAtReceipt:
-          type: string
-      required:
-      - averageDueOnAtReceipt
-      - chequeCount
-      - currency
-      - totalRecordedAtReceipt
-    FinanceCollectionChequeHandoverRefreshRequest:
-      type: object
-      properties:
-        obligationIds:
-          type: array
-          items:
-            type: string
-            format: uuid
-          maxItems: 500
-          minItems: 1
-      required:
-      - obligationIds
-    FinanceCollectionChequeHandoverRefreshStatus:
-      type: string
-      enum:
-      - REFRESHED
-      - BUSY
-      - UNREADABLE
-    FinanceCollectionChequeHandoverRowIntent:
-      type: string
-      enum:
-      - AUTO
-      - FIXED
-      - NONE
-    FinanceCollectionChequeHandoverRowIssueDto:
-      type: object
-      properties:
-        code:
-          $ref: "#/components/schemas/FinanceCollectionChequeHandoverIssueCode"
-        obligationId:
-          type:
-          - string
-          - "null"
-          format: uuid
-      required:
-      - code
-    FinanceCollectionChequeHandoverRowWarningDto:
-      type: object
-      properties:
-        code:
-          $ref: "#/components/schemas/FinanceCollectionChequeHandoverWarningCode"
-        obligationId:
-          type:
-          - string
-          - "null"
-          format: uuid
-        plannedChequePaymentDate:
-          type:
-          - string
-          - "null"
-          format: date
-      required:
-      - code
-    FinanceCollectionChequeHandoverSaveApplication:
-      type: object
-      properties:
-        amount:
-          type: string
-          example: "1000.00"
-        obligationId:
-          type: string
-          format: uuid
-      required:
-      - amount
-      - obligationId
-    FinanceCollectionChequeHandoverSaveRequest:
-      type: object
-      properties:
-        evidence:
-          type: string
-          maxLength: 1000
-          minLength: 0
-        obligationVersions:
-          type: array
-          items:
-            $ref: "#/components/schemas/FinanceCollectionObligationVersion"
-          maxItems: 500
-          minItems: 0
-        occurredAt:
-          type: string
-          format: date-time
-        operationId:
-          type: string
-          format: uuid
-        partnerId:
-          type: string
-          format: uuid
-        reason:
-          type: string
-          maxLength: 1000
-          minLength: 0
-        receivedOn:
-          type: string
-          format: date
-        rows:
-          type: array
-          items:
-            $ref: "#/components/schemas/FinanceCollectionChequeHandoverSaveRowInput"
-          maxItems: 50
-          minItems: 1
-      required:
-      - evidence
-      - obligationVersions
-      - occurredAt
-      - operationId
-      - partnerId
-      - reason
-      - receivedOn
-      - rows
-    FinanceCollectionChequeHandoverSaveRowInput:
-      type: object
-      properties:
-        amount:
-          type: string
-          example: "1000.00"
-        applications:
-          type: array
-          items:
-            $ref: "#/components/schemas/FinanceCollectionChequeHandoverSaveApplication"
-          maxItems: 500
-          minItems: 0
-        currency:
-          type: string
-          example: GBP
-          minLength: 1
-          pattern: "[A-Z]{3}"
-        drawerId:
-          type:
-          - string
-          - "null"
-          format: uuid
-        drawerKind:
-          $ref: "#/components/schemas/FinanceCollectionChequeDrawerKind"
-        drawerName:
-          type:
-          - string
-          - "null"
-          maxLength: 200
-          minLength: 0
-        dueOn:
-          type: string
-          format: date
-        instrumentReference:
-          type: string
-          maxLength: 100
-          minLength: 0
-        rowKey:
-          type: string
-          maxLength: 100
-          minLength: 0
-      required:
-      - amount
-      - applications
-      - currency
-      - drawerKind
-      - dueOn
-      - instrumentReference
-      - rowKey
-    FinanceCollectionChequeHandoverSummaryDto:
-      type: object
-      properties:
-        handoverNumber:
-          type: string
-        id:
-          type: string
-          format: uuid
-        occurredAt:
-          type: string
-          format: date-time
-        partnerId:
-          type: string
-          format: uuid
-        receivedOn:
-          type: string
-          format: date
-      required:
-      - handoverNumber
-      - id
-      - occurredAt
-      - partnerId
-      - receivedOn
-    FinanceCollectionChequeHandoverTargetDto:
-      type: object
-      properties:
-        expectedDate:
-          type:
-          - string
-          - "null"
-          format: date
-        lackingAmount:
-          type: string
-        obligationId:
-          type: string
-          format: uuid
-        orderNumber:
-          type:
-          - string
-          - "null"
-        plannedChequePaymentDate:
-          type:
-          - string
-          - "null"
-          format: date
-        version:
-          type: integer
-          format: int64
-      required:
-      - lackingAmount
-      - obligationId
-      - version
-    FinanceCollectionChequeHandoverTargetRefreshDto:
-      type: object
-      properties:
-        orderId:
-          type: string
-          format: uuid
-        status:
-          $ref: "#/components/schemas/FinanceCollectionChequeHandoverRefreshStatus"
-      required:
-      - orderId
-      - status
-    FinanceCollectionChequeHandoverWarningCode:
-      type: string
-      enum:
-      - POSSIBLE_DUPLICATE_CHEQUE_REFERENCE
-      - CHEQUE_DUE_AFTER_AGREED_DATE
     FinanceCollectionChequeOfferDto:
       type: object
       properties:
@@ -85741,7 +85174,7 @@ components:
           - OBLIGATION
           - CHEQUE
           - PAYMENT
-          - CHEQUE_HANDOVER
+          - RECEIPT
         resourceVersion:
           type: integer
           format: int64
@@ -86020,20 +85453,21 @@ components:
         dueOn:
           type: string
           format: date
-        handoverId:
-          type:
-          - string
-          - "null"
-          format: uuid
-        handoverNumber:
-          type:
-          - string
-          - "null"
         id:
           type: string
           format: uuid
         instrumentReference:
           type: string
+        receiptId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: The receipt that recorded the cheque (COL-D-081)
+        receiptNumber:
+          type:
+          - string
+          - "null"
         receivedOn:
           type: string
           format: date
@@ -86065,6 +85499,12 @@ components:
         amount:
           type: string
           example: "1000.00"
+        confirmsAgreedCheque:
+          type:
+          - boolean
+          - "null"
+          description: Confirms counting money against an instalment agreed by cheque
+            (COL-D-079)
         effectiveDate:
           type: string
           format: date
@@ -86169,6 +85609,10 @@ components:
         refundPendingAmount:
           type: string
           description: Cash owed back to the customer by refunds that are still open
+        requiresMethodConfirmation:
+          type: boolean
+          description: Money other than a cheque counted against this instalment needs
+            the user's explicit confirmation (COL-D-079)
         revisionId:
           type: string
           format: uuid
@@ -86215,6 +85659,7 @@ components:
       - recordedOutstandingAmount
       - recordedSettledAmount
       - refundPendingAmount
+      - requiresMethodConfirmation
       - revisionId
       - sourceMissing
       - sourceStale
@@ -86325,6 +85770,855 @@ components:
       - recordedAt
       - recordedBy
       - version
+    FinanceCollectionReceiptCandidatesDto:
+      type: object
+      properties:
+        currency:
+          type: string
+        obligations:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptTargetDto"
+        truncated:
+          type: boolean
+      required:
+      - currency
+      - obligations
+      - truncated
+    FinanceCollectionReceiptChequeApplicationDto:
+      type: object
+      properties:
+        amount:
+          type: string
+        obligationId:
+          type: string
+          format: uuid
+        target:
+          anyOf:
+          - $ref: "#/components/schemas/FinanceCollectionReceiptChequeTargetDto"
+          - type: "null"
+      required:
+      - amount
+      - obligationId
+    FinanceCollectionReceiptChequeApplicationViewDto:
+      type: object
+      properties:
+        amount:
+          type: string
+        appliedOn:
+          type: string
+          format: date
+        currency:
+          type: string
+        obligationId:
+          type: string
+          format: uuid
+        orderId:
+          type: string
+          format: uuid
+        orderNumber:
+          type:
+          - string
+          - "null"
+      required:
+      - amount
+      - appliedOn
+      - currency
+      - obligationId
+      - orderId
+    FinanceCollectionReceiptChequeCandidatesDto:
+      type: object
+      properties:
+        currency:
+          type: string
+        obligations:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptChequeTargetDto"
+        truncated:
+          type: boolean
+      required:
+      - currency
+      - obligations
+      - truncated
+    FinanceCollectionReceiptChequeIssueCode:
+      type: string
+      enum:
+      - CHEQUE_AMOUNT_INVALID
+      - CHEQUE_APPLICATION_AMOUNT_INVALID
+      - CHEQUE_APPLICATION_INCOMPATIBLE
+      - CHEQUE_APPLICATION_REQUIRED
+      - CHEQUE_APPLICATION_DUPLICATE
+      - CHEQUE_DRAWER_KIND_REQUIRED
+      - CHEQUE_OVERAPPLICATION
+      - CHEQUE_REFERENCE_REQUIRED
+    FinanceCollectionReceiptChequeIssueDto:
+      type: object
+      properties:
+        code:
+          $ref: "#/components/schemas/FinanceCollectionReceiptChequeIssueCode"
+        obligationId:
+          type:
+          - string
+          - "null"
+          format: uuid
+      required:
+      - code
+    FinanceCollectionReceiptChequeLineDto:
+      type: object
+      properties:
+        applications:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptChequeApplicationDto"
+        incomplete:
+          type: boolean
+        issues:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptChequeIssueDto"
+        rowKey:
+          type: string
+        unallocatedAmount:
+          type:
+          - string
+          - "null"
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptChequeWarningDto"
+      required:
+      - applications
+      - incomplete
+      - issues
+      - rowKey
+      - warnings
+    FinanceCollectionReceiptChequePreviewDto:
+      type: object
+      properties:
+        candidates:
+          type: array
+          description: Open cheque instalments per currency of the cheque lines
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptChequeCandidatesDto"
+        comparisons:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptMaturityComparisonDto"
+        notice:
+          anyOf:
+          - $ref: "#/components/schemas/FinanceCollectionReceiptChequePreviewNotice"
+          - type: "null"
+        rows:
+          type: array
+          description: The cheque lines in the order entered
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptChequeLineDto"
+        totals:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptChequeTotalDto"
+      required:
+      - candidates
+      - comparisons
+      - rows
+      - totals
+    FinanceCollectionReceiptChequePreviewNotice:
+      type: string
+      enum:
+      - RECEIPT_ALLOCATION_LIMIT
+    FinanceCollectionReceiptChequeTargetDto:
+      type: object
+      properties:
+        expectedDate:
+          type:
+          - string
+          - "null"
+          format: date
+        lackingAmount:
+          type: string
+          description: The part of the instalment no cheque covers yet
+        obligationId:
+          type: string
+          format: uuid
+        orderNumber:
+          type:
+          - string
+          - "null"
+        plannedChequePaymentDate:
+          type:
+          - string
+          - "null"
+          format: date
+        version:
+          type: integer
+          format: int64
+      required:
+      - lackingAmount
+      - obligationId
+      - version
+    FinanceCollectionReceiptChequeTotalAtReceiptDto:
+      type: object
+      description: The visible cheques of one currency as recorded at receipt (PAYMENT-PLAN-8)
+      properties:
+        averageDueOnAtReceipt:
+          type:
+          - string
+          - "null"
+          format: date
+        chequeCount:
+          type: integer
+          format: int32
+        currency:
+          type: string
+        totalRecordedAtReceipt:
+          type: string
+      required:
+      - chequeCount
+      - currency
+      - totalRecordedAtReceipt
+    FinanceCollectionReceiptChequeTotalDto:
+      type: object
+      properties:
+        averageDueOn:
+          type: string
+          format: date
+        chequeCount:
+          type: integer
+          format: int32
+        currency:
+          type: string
+        endorsedTotal:
+          type: string
+        ownTotal:
+          type: string
+        total:
+          type: string
+        unallocatedAmount:
+          type: string
+      required:
+      - averageDueOn
+      - chequeCount
+      - currency
+      - endorsedTotal
+      - ownTotal
+      - total
+      - unallocatedAmount
+    FinanceCollectionReceiptChequeWarningCode:
+      type: string
+      enum:
+      - POSSIBLE_DUPLICATE_CHEQUE_REFERENCE
+      - CHEQUE_DUE_AFTER_AGREED_DATE
+    FinanceCollectionReceiptChequeWarningDto:
+      type: object
+      properties:
+        code:
+          $ref: "#/components/schemas/FinanceCollectionReceiptChequeWarningCode"
+        obligationId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        plannedChequePaymentDate:
+          type:
+          - string
+          - "null"
+          format: date
+      required:
+      - code
+    FinanceCollectionReceiptDetailDto:
+      type: object
+      properties:
+        chequeTotalsAtReceipt:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptChequeTotalAtReceiptDto"
+        evidence:
+          type:
+          - string
+          - "null"
+        id:
+          type: string
+          format: uuid
+        lines:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptDetailLineDto"
+        occurredAt:
+          type: string
+          format: date-time
+        partial:
+          type: boolean
+          description: "At least one cheque is outside the reader's scope: its line\
+            \ shows no cheque details (COL-D-011)"
+        partnerId:
+          type: string
+          format: uuid
+        partnerName:
+          type:
+          - string
+          - "null"
+        payer:
+          $ref: "#/components/schemas/FinanceCollectionReceiptPayerDto"
+        reason:
+          type: string
+        receiptNumber:
+          type: string
+        receivedOn:
+          type: string
+          format: date
+        recordedBy:
+          type: string
+          format: uuid
+      required:
+      - chequeTotalsAtReceipt
+      - id
+      - lines
+      - occurredAt
+      - partial
+      - partnerId
+      - payer
+      - reason
+      - receiptNumber
+      - receivedOn
+      - recordedBy
+    FinanceCollectionReceiptDetailLineDto:
+      type: object
+      properties:
+        amount:
+          type: string
+        chequeAmount:
+          type:
+          - string
+          - "null"
+          description: The cheque's current amount; the line keeps the amount received
+        chequeApplications:
+          type: array
+          description: The active applications of the line's cheque
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptChequeApplicationViewDto"
+        chequeId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: The cheque of a cheque line
+        chequeState:
+          anyOf:
+          - $ref: "#/components/schemas/FinanceCollectionChequeState"
+          - type: "null"
+          description: The cheque's current state
+        corrected:
+          type: boolean
+          description: The cheque was corrected after it was received
+        currency:
+          type: string
+        distributions:
+          type: array
+          description: The active distributions of the line's payment
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptDistributionDto"
+        drawerKind:
+          anyOf:
+          - $ref: "#/components/schemas/FinanceCollectionChequeDrawerKind"
+          - type: "null"
+        drawerName:
+          type:
+          - string
+          - "null"
+        dueOn:
+          type:
+          - string
+          - "null"
+          format: date
+        method:
+          $ref: "#/components/schemas/FinanceCollectionMethod"
+        ordinal:
+          type: integer
+          format: int32
+        paymentId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        paymentNumber:
+          type:
+          - string
+          - "null"
+        paymentStatus:
+          type:
+          - string
+          - "null"
+          description: The payment's current state
+          enum:
+          - RECEIVED
+          - VOIDED
+          - REVERSED
+        receivedOn:
+          type: string
+          format: date
+        reference:
+          type:
+          - string
+          - "null"
+      required:
+      - amount
+      - chequeApplications
+      - corrected
+      - currency
+      - distributions
+      - method
+      - ordinal
+      - receivedOn
+    FinanceCollectionReceiptDistributionDto:
+      type: object
+      properties:
+        amount:
+          type: string
+        currency:
+          type: string
+        effectiveDate:
+          type: string
+          format: date
+        matchId:
+          type: string
+          format: uuid
+        methodDifferenceConfirmed:
+          type: boolean
+        obligationId:
+          type: string
+          format: uuid
+        orderId:
+          type: string
+          format: uuid
+        orderNumber:
+          type:
+          - string
+          - "null"
+      required:
+      - amount
+      - currency
+      - effectiveDate
+      - matchId
+      - methodDifferenceConfirmed
+      - obligationId
+      - orderId
+    FinanceCollectionReceiptIssueCode:
+      type: string
+      enum:
+      - LINE_INCOMPLETE
+      - TARGET_UNAVAILABLE
+      - CURRENCY_MISMATCH
+      - ABOVE_COUNTABLE
+      - CONFIRMATION_REQUIRED
+      - OVERALLOCATION
+      - ALLOCATION_LIMIT
+    FinanceCollectionReceiptLineIntent:
+      type: string
+      enum:
+      - AUTO
+      - FIXED
+      - NONE
+    FinanceCollectionReceiptLineIssueDto:
+      type: object
+      properties:
+        code:
+          $ref: "#/components/schemas/FinanceCollectionReceiptIssueCode"
+        obligationId:
+          type:
+          - string
+          - "null"
+          format: uuid
+      required:
+      - code
+    FinanceCollectionReceiptMaturityComparisonDto:
+      type: object
+      properties:
+        agreedAmount:
+          type: string
+        agreedAverageDueOn:
+          type:
+          - string
+          - "null"
+          format: date
+        chequeAverageDueOn:
+          type:
+          - string
+          - "null"
+          format: date
+        coveredByReceiptAmount:
+          type: string
+        currency:
+          type: string
+        differenceInDays:
+          type:
+          - integer
+          - "null"
+          format: int64
+        orderId:
+          type: string
+          format: uuid
+        orderNumber:
+          type:
+          - string
+          - "null"
+        partial:
+          type: boolean
+        previouslyCoveredAmount:
+          type: string
+        undatedAmount:
+          type: string
+      required:
+      - agreedAmount
+      - coveredByReceiptAmount
+      - currency
+      - orderId
+      - partial
+      - previouslyCoveredAmount
+      - undatedAmount
+    FinanceCollectionReceiptOutcomeAllocationDto:
+      type: object
+      properties:
+        amount:
+          type: string
+          description: "The amount closed, in the instalment's currency"
+        currency:
+          type: string
+        effectiveDate:
+          type: string
+          format: date
+        obligationId:
+          type: string
+          format: uuid
+        orderId:
+          type: string
+          format: uuid
+        orderNumber:
+          type:
+          - string
+          - "null"
+      required:
+      - amount
+      - currency
+      - effectiveDate
+      - obligationId
+      - orderId
+    FinanceCollectionReceiptOutcomeCurrencyDto:
+      type: object
+      properties:
+        allocations:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptOutcomeAllocationDto"
+        chequeAmount:
+          type: string
+          description: "The cheques received, apart from the money"
+        chequeApplications:
+          type: array
+          description: "What the cheques cover, per instalment"
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptOutcomeAllocationDto"
+        chequeCount:
+          type: integer
+          format: int32
+        chequeUnallocatedAmount:
+          type: string
+        currency:
+          type: string
+        receivedAmount:
+          type: string
+          description: Money received; cheques are never added to it
+        remainderAllocatable:
+          type: boolean
+          description: "As read when answering: an amount is left and an open instalment\
+            \ of this currency within the user's reach can take it"
+        unallocatedAmount:
+          type: string
+      required:
+      - allocations
+      - chequeAmount
+      - chequeApplications
+      - chequeCount
+      - chequeUnallocatedAmount
+      - currency
+      - receivedAmount
+      - remainderAllocatable
+      - unallocatedAmount
+    FinanceCollectionReceiptOutcomeDto:
+      type: object
+      properties:
+        currencies:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptOutcomeCurrencyDto"
+        lines:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptOutcomeLineDto"
+        occurredAt:
+          type: string
+          format: date-time
+        operationId:
+          type: string
+          format: uuid
+        partnerId:
+          type: string
+          format: uuid
+        partnerName:
+          type:
+          - string
+          - "null"
+        payer:
+          $ref: "#/components/schemas/FinanceCollectionReceiptPayerDto"
+        receiptId:
+          type: string
+          format: uuid
+        receiptNumber:
+          type: string
+        receivedOn:
+          type: string
+          format: date
+        recordedBy:
+          type: string
+          format: uuid
+      required:
+      - currencies
+      - lines
+      - occurredAt
+      - operationId
+      - partnerId
+      - payer
+      - receiptId
+      - receiptNumber
+      - receivedOn
+      - recordedBy
+    FinanceCollectionReceiptOutcomeLineDto:
+      type: object
+      properties:
+        amount:
+          type: string
+        chequeId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: The cheque of a cheque line
+        currency:
+          type: string
+        dueOn:
+          type:
+          - string
+          - "null"
+          format: date
+          description: "CHEQUE: the due date recorded at receipt"
+        method:
+          $ref: "#/components/schemas/FinanceCollectionMethod"
+        ordinal:
+          type: integer
+          format: int32
+        paymentId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: The payment of a money line
+        paymentNumber:
+          type:
+          - string
+          - "null"
+        receivedOn:
+          type: string
+          format: date
+          description: "The day the money arrived: the transfer's own date or the\
+            \ receipt's"
+      required:
+      - amount
+      - currency
+      - method
+      - ordinal
+      - receivedOn
+    FinanceCollectionReceiptPayerDto:
+      type: object
+      properties:
+        kind:
+          $ref: "#/components/schemas/FinanceCollectionReceiptPayerKind"
+        name:
+          type:
+          - string
+          - "null"
+          description: The partner's or the typed name
+        partnerId:
+          type:
+          - string
+          - "null"
+          format: uuid
+      required:
+      - kind
+    FinanceCollectionReceiptPayerKind:
+      type: string
+      enum:
+      - DEBTOR
+      - PARTNER
+      - NAMED
+    FinanceCollectionReceiptPreviewAllocationDto:
+      type: object
+      properties:
+        amount:
+          type: string
+        obligationId:
+          type: string
+          format: uuid
+      required:
+      - amount
+      - obligationId
+    FinanceCollectionReceiptPreviewDto:
+      type: object
+      properties:
+        candidates:
+          type: array
+          description: Open instalments per currency of the money lines
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptCandidatesDto"
+        cheques:
+          anyOf:
+          - $ref: "#/components/schemas/FinanceCollectionReceiptChequePreviewDto"
+          - type: "null"
+          description: "The cheque lines, with the cheque rules of COL-D-022 to COL-D-028;\
+            \ null when the receipt has none"
+        lines:
+          type: array
+          description: The money lines in the order entered
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptPreviewLineDto"
+      required:
+      - candidates
+      - lines
+    FinanceCollectionReceiptPreviewLine:
+      type: object
+      properties:
+        allocations:
+          type: array
+          description: "FIXED only: the amounts the person entered"
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptSaveAllocation"
+          maxItems: 500
+          minItems: 0
+        amount:
+          type:
+          - string
+          - "null"
+          example: "100.00"
+        currency:
+          type:
+          - string
+          - "null"
+          pattern: "[A-Z]{3}"
+        drawerKind:
+          anyOf:
+          - $ref: "#/components/schemas/FinanceCollectionChequeDrawerKind"
+          - type: "null"
+          description: "CHEQUE: own or endorsed"
+        dueOn:
+          type:
+          - string
+          - "null"
+          format: date
+          description: "CHEQUE: the cheque's due date"
+        intent:
+          $ref: "#/components/schemas/FinanceCollectionReceiptLineIntent"
+        method:
+          anyOf:
+          - $ref: "#/components/schemas/FinanceCollectionMethod"
+          - type: "null"
+          description: CHEQUE marks a cheque line; anything else is money
+        reference:
+          type:
+          - string
+          - "null"
+          description: "CHEQUE: the cheque's number"
+          maxLength: 100
+          minLength: 0
+        rowKey:
+          type: string
+          maxLength: 100
+          minLength: 0
+      required:
+      - allocations
+      - intent
+      - rowKey
+    FinanceCollectionReceiptPreviewLineDto:
+      type: object
+      properties:
+        allocations:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptPreviewAllocationDto"
+        issues:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptLineIssueDto"
+        rowKey:
+          type: string
+        unallocatedAmount:
+          type:
+          - string
+          - "null"
+          description: Null while the line is incomplete
+      required:
+      - allocations
+      - issues
+      - rowKey
+    FinanceCollectionReceiptPreviewRequest:
+      type: object
+      properties:
+        includeOtherObligations:
+          type: boolean
+          description: "With a target: also list the debtor's other open instalments"
+        lines:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptPreviewLine"
+          maxItems: 50
+          minItems: 1
+        partnerId:
+          type: string
+          format: uuid
+        targetObligationId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: The instalment the form was opened from
+      required:
+      - lines
+      - partnerId
+    FinanceCollectionReceiptProblem:
+      type: object
+      properties:
+        code:
+          type: string
+        detail:
+          type: string
+        obligationId:
+          type: string
+          format: uuid
+          description: The refused instalment when the code is RECEIPT_LINE_CURRENCY_MISMATCH
+        obligationIds:
+          type: array
+          description: Changed instalments when the code is RECEIPT_STALE
+          items:
+            type: string
+            format: uuid
+        row:
+          type: integer
+          format: int32
+          description: Zero-based index of the refused line
+        rowKey:
+          type: string
+          description: Client row key when the refusal concerns one line
+      required:
+      - code
+      - detail
     FinanceCollectionReceiptRequest:
       type: object
       properties:
@@ -86337,6 +86631,12 @@ components:
           - "null"
           maxLength: 100
           minLength: 0
+        confirmsAgreedCheque:
+          type:
+          - boolean
+          - "null"
+          description: Confirms counting money against an instalment agreed by cheque
+            (COL-D-079)
         effectiveDate:
           type: string
           format: date
@@ -86364,6 +86664,292 @@ components:
       - occurredAt
       - operationId
       - reason
+    FinanceCollectionReceiptSaveAllocation:
+      type: object
+      properties:
+        amount:
+          type: string
+          example: "60.00"
+        confirmsAgreedCheque:
+          type:
+          - boolean
+          - "null"
+          description: Confirms counting money against an instalment agreed by cheque
+            (COL-D-079); not used on a cheque line
+        obligationId:
+          type: string
+          format: uuid
+      required:
+      - amount
+      - obligationId
+    FinanceCollectionReceiptSaveLine:
+      type: object
+      properties:
+        allocations:
+          type: array
+          description: For CHEQUE the cheque's applications to instalments agreed
+            by cheque
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptSaveAllocation"
+          maxItems: 500
+          minItems: 0
+        amount:
+          type: string
+          example: "100.00"
+        creditedOn:
+          type:
+          - string
+          - "null"
+          format: date
+          description: "BANK_TRANSFER only: the day the money reached the account;\
+            \ empty means the receipt date, never later than it (COL-D-084)"
+        currency:
+          type: string
+          example: GBP
+          minLength: 1
+          pattern: "[A-Z]{3}"
+        drawerId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "CHEQUE only: the drawer on file, if any"
+        drawerKind:
+          anyOf:
+          - $ref: "#/components/schemas/FinanceCollectionChequeDrawerKind"
+          - type: "null"
+          description: "CHEQUE only, required: own or endorsed"
+        drawerName:
+          type:
+          - string
+          - "null"
+          description: "CHEQUE only: the drawer's name when not on file"
+          maxLength: 200
+          minLength: 0
+        dueOn:
+          type:
+          - string
+          - "null"
+          format: date
+          description: "CHEQUE only, required: the cheque's due date"
+        method:
+          $ref: "#/components/schemas/FinanceCollectionMethod"
+          description: How the money arrived; CHEQUE records one cheque
+        reference:
+          type:
+          - string
+          - "null"
+          description: "The payment reference; for CHEQUE the cheque's number, required"
+          maxLength: 100
+          minLength: 0
+        rowKey:
+          type: string
+          maxLength: 100
+          minLength: 0
+      required:
+      - allocations
+      - amount
+      - currency
+      - method
+      - rowKey
+    FinanceCollectionReceiptSaveRequest:
+      type: object
+      properties:
+        evidence:
+          type:
+          - string
+          - "null"
+          description: Required once the receipt has a cheque line
+          maxLength: 1000
+          minLength: 0
+        lines:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptSaveLine"
+          maxItems: 50
+          minItems: 1
+        obligationVersions:
+          type: array
+          description: One entry per instalment that receives an allocation or a cheque
+            application
+          items:
+            $ref: "#/components/schemas/FinanceCollectionObligationVersion"
+          maxItems: 500
+          minItems: 0
+        occurredAt:
+          type: string
+          format: date-time
+        operationId:
+          type: string
+          format: uuid
+        partnerId:
+          type: string
+          format: uuid
+          description: "The debtor: the customer the instalments carry"
+        payerKind:
+          $ref: "#/components/schemas/FinanceCollectionReceiptPayerKind"
+        payerName:
+          type:
+          - string
+          - "null"
+          description: "With NAMED: who paid"
+          maxLength: 200
+          minLength: 0
+        payerPartnerId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "With PARTNER: a trading partner other than the debtor"
+        reason:
+          type: string
+          maxLength: 1000
+          minLength: 0
+        receivedOn:
+          type: string
+          format: date
+      required:
+      - lines
+      - obligationVersions
+      - occurredAt
+      - operationId
+      - partnerId
+      - payerKind
+      - reason
+      - receivedOn
+    FinanceCollectionReceiptSummaryDto:
+      type: object
+      properties:
+        chequeTotals:
+          type: array
+          description: "Cheques received per currency, never added to the money"
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptTotalDto"
+        id:
+          type: string
+          format: uuid
+        lineCount:
+          type: integer
+          format: int32
+        occurredAt:
+          type: string
+          format: date-time
+        partnerId:
+          type: string
+          format: uuid
+        payer:
+          $ref: "#/components/schemas/FinanceCollectionReceiptPayerDto"
+        receiptNumber:
+          type: string
+        receivedOn:
+          type: string
+          format: date
+        recordedBy:
+          type: string
+          format: uuid
+        totals:
+          type: array
+          description: Money received per currency
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptTotalDto"
+      required:
+      - chequeTotals
+      - id
+      - lineCount
+      - occurredAt
+      - partnerId
+      - payer
+      - receiptNumber
+      - receivedOn
+      - recordedBy
+      - totals
+    FinanceCollectionReceiptTargetDto:
+      type: object
+      properties:
+        agreedMethod:
+          $ref: "#/components/schemas/FinanceCollectionMethod"
+        countableAmount:
+          type: string
+          description: The most money that can be counted against it now
+          example: "40.00"
+        currency:
+          type: string
+        expectedDate:
+          type:
+          - string
+          - "null"
+          format: date
+        heldChequeAmount:
+          type: string
+          description: Already covered by held cheques that have not cleared
+          example: "60.00"
+        obligationId:
+          type: string
+          format: uuid
+        orderId:
+          type: string
+          format: uuid
+        orderNumber:
+          type:
+          - string
+          - "null"
+        outstandingAmount:
+          type: string
+          example: "100.00"
+        requiresMethodConfirmation:
+          type: boolean
+        version:
+          type: integer
+          format: int64
+      required:
+      - agreedMethod
+      - countableAmount
+      - currency
+      - heldChequeAmount
+      - obligationId
+      - orderId
+      - outstandingAmount
+      - requiresMethodConfirmation
+      - version
+    FinanceCollectionReceiptTargetRefreshDto:
+      type: object
+      properties:
+        orderId:
+          type: string
+          format: uuid
+        status:
+          $ref: "#/components/schemas/FinanceCollectionReceiptTargetRefreshStatus"
+      required:
+      - orderId
+      - status
+    FinanceCollectionReceiptTargetRefreshRequest:
+      type: object
+      properties:
+        obligationIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          maxItems: 500
+          minItems: 1
+      required:
+      - obligationIds
+    FinanceCollectionReceiptTargetRefreshStatus:
+      type: string
+      enum:
+      - REFRESHED
+      - BUSY
+      - UNREADABLE
+    FinanceCollectionReceiptTotalDto:
+      type: object
+      properties:
+        amount:
+          type: string
+        currency:
+          type: string
+      required:
+      - amount
+      - currency
     FinanceCollectionReceiveChequeRequest:
       type: object
       properties:
@@ -86764,6 +87350,12 @@ components:
           type: string
           description: The part of the surplus this decision covers; may be partial
           example: "200.00"
+        confirmsAgreedCheque:
+          type:
+          - boolean
+          - "null"
+          description: "REAPPLY only: confirms moving money to an instalment agreed\
+            \ by cheque (COL-D-079)"
         decision:
           $ref: "#/components/schemas/FinanceCollectionOverSettlementDecision"
         effectiveDate:
@@ -92069,38 +92661,6 @@ components:
         totalPages:
           type: integer
           format: int32
-    PageFinanceCollectionChequeHandoverSummaryDto:
-      type: object
-      properties:
-        content:
-          type: array
-          items:
-            $ref: "#/components/schemas/FinanceCollectionChequeHandoverSummaryDto"
-        empty:
-          type: boolean
-        first:
-          type: boolean
-        last:
-          type: boolean
-        number:
-          type: integer
-          format: int32
-        numberOfElements:
-          type: integer
-          format: int32
-        pageable:
-          $ref: "#/components/schemas/PageableObject"
-        size:
-          type: integer
-          format: int32
-        sort:
-          $ref: "#/components/schemas/SortObject"
-        totalElements:
-          type: integer
-          format: int64
-        totalPages:
-          type: integer
-          format: int32
     PageFinanceCollectionExpectationDto:
       type: object
       properties:
@@ -92172,6 +92732,38 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/FinanceCollectionPaymentMatchDto"
+        empty:
+          type: boolean
+        first:
+          type: boolean
+        last:
+          type: boolean
+        number:
+          type: integer
+          format: int32
+        numberOfElements:
+          type: integer
+          format: int32
+        pageable:
+          $ref: "#/components/schemas/PageableObject"
+        size:
+          type: integer
+          format: int32
+        sort:
+          $ref: "#/components/schemas/SortObject"
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+    PageFinanceCollectionReceiptSummaryDto:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/FinanceCollectionReceiptSummaryDto"
         empty:
           type: boolean
         first:

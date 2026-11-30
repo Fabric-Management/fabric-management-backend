@@ -1,14 +1,29 @@
 package com.fabricmanagement.common.infrastructure.bootstrap;
 
+import com.fabricmanagement.common.infrastructure.bootstrap.PartnerNetworkDemoData.ContactSpec;
+import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
+import com.fabricmanagement.platform.communication.app.ContactService;
+import com.fabricmanagement.platform.communication.domain.Contact;
+import com.fabricmanagement.platform.communication.domain.ContactType;
+import com.fabricmanagement.platform.organization.app.OrganizationContactAssignmentService;
+import com.fabricmanagement.platform.organization.domain.OrganizationContact;
 import com.fabricmanagement.platform.tradingpartner.app.TradingPartnerService;
+import com.fabricmanagement.platform.tradingpartner.domain.PartnerContactRole;
 import com.fabricmanagement.platform.tradingpartner.dto.TradingPartnerDto;
+import com.fabricmanagement.platform.user.domain.SystemUser;
 import com.fabricmanagement.product.core.api.facade.ProductFacade;
 import com.fabricmanagement.product.core.dto.ProductDto;
+import com.fabricmanagement.sales.salesorder.app.DemoSeedPlanAgreement;
 import com.fabricmanagement.sales.salesorder.app.SalesOrderService;
+import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanInput;
+import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanTypes.DateTrigger;
+import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanTypes.Kind;
+import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanTypes.Method;
 import com.fabricmanagement.sales.salesorder.dto.CreateSalesOrderRequest;
 import com.fabricmanagement.sales.salesorder.dto.SalesOrderDto;
 import com.fabricmanagement.sales.salesorder.dto.SalesOrderLineRequest;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
@@ -26,6 +41,15 @@ import org.springframework.transaction.annotation.Transactional;
  * Cost estimates (real margin %, DEMO-2b) require the quote → catalog → pricing → cost-calculation
  * chain and are intentionally out of scope here.
  *
+ * <p>Every seeded order carries an agreed, activated payment plan (COL-D-072, PAYMENT-PLAN-16 S1),
+ * so its instalments are open in Collections and money can be counted against them. Sales writes
+ * the plan on the order; it is then agreed the way the customer's approval would have left it
+ * ({@link DemoSeedPlanAgreement}): the customer's buyer from the partner demo is put on the
+ * customer's card as an e-mail contact point and approves for the customer. Nothing is e-mailed.
+ * Caledonian's order has one instalment by bank transfer and one agreed by cheque, so money offered
+ * for a cheque instalment can be shown (COL-D-079); the other two orders have one bank-transfer
+ * instalment each.
+ *
  * <p>Runs in its OWN transaction ({@link Propagation#REQUIRES_NEW}) and is invoked from {@link
  * DemoTransactionSeeder} inside a try/catch, so any failure here (e.g. the confirm rule-engine
  * path) can never roll back the finance demo or fail playground init — worst case the
@@ -39,6 +63,9 @@ public class SalesDemoSeeder {
   private final TradingPartnerService tradingPartnerService;
   private final ProductFacade productFacade;
   private final SalesOrderService salesOrderService;
+  private final DemoSeedPlanAgreement planAgreement;
+  private final ContactService contactService;
+  private final OrganizationContactAssignmentService contactAssignments;
   private final Clock clock;
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -53,37 +80,118 @@ public class SalesDemoSeeder {
     ProductDto fiber1 = cotton.get();
     ProductDto fiber2 = polyester.get();
 
-    UUID cCaledonian = findPartner(tenantId, FinanceDemoSeeder.CUSTOMER_CALEDONIAN);
-    UUID cEuropa = findPartner(tenantId, FinanceDemoSeeder.CUSTOMER_EUROPA);
-    UUID cGlobal = findPartner(tenantId, FinanceDemoSeeder.CUSTOMER_GLOBAL);
+    // The plan and its agreement record who wrote them; a seeding run has no signed-in user.
+    UUID callerId = TenantContext.getCurrentUserId();
+    if (callerId == null) {
+      TenantContext.setCurrentUserId(SystemUser.ID);
+    }
+    try {
+      TradingPartnerDto caledonian = findPartner(tenantId, FinanceDemoSeeder.CUSTOMER_CALEDONIAN);
+      TradingPartnerDto europa = findPartner(tenantId, FinanceDemoSeeder.CUSTOMER_EUROPA);
+      TradingPartnerDto global = findPartner(tenantId, FinanceDemoSeeder.CUSTOMER_GLOBAL);
 
-    LocalDate today = LocalDate.now(clock);
+      LocalDate today = LocalDate.now(clock);
 
-    confirmedOrder(cCaledonian, "GBP", "SO-DEMO-CAL-001", today, fiber1, "1000", "6.60");
-    confirmedOrder(cEuropa, "EUR", "SO-DEMO-EUR-001", today, fiber1, "500", "100.00");
-    confirmedOrder(cGlobal, "USD", "SO-DEMO-GFW-001", today, fiber2, "800", "50.00");
+      // GBP 6,600: half by bank transfer in two weeks, half by a cheque handed over in a month.
+      BigDecimal half = total("1000", "6.60").divide(new BigDecimal("2"), 2, RoundingMode.HALF_UP);
+      confirmedOrder(
+          caledonian,
+          "GBP",
+          "SO-DEMO-CAL-001",
+          today,
+          fiber1,
+          "1000",
+          "6.60",
+          buyer(FinanceDemoSeeder.CUSTOMER_CALEDONIAN),
+          List.of(
+              instalment(half, Method.BANK_TRANSFER, today.plusDays(14), null),
+              instalment(
+                  total("1000", "6.60").subtract(half),
+                  Method.CHEQUE,
+                  today.plusDays(30),
+                  today.plusDays(60))));
+      confirmedOrder(
+          europa,
+          "EUR",
+          "SO-DEMO-EUR-001",
+          today,
+          fiber1,
+          "500",
+          "100.00",
+          buyer(FinanceDemoSeeder.CUSTOMER_EUROPA),
+          List.of(
+              instalment(total("500", "100.00"), Method.BANK_TRANSFER, today.plusDays(30), null)));
+      confirmedOrder(
+          global,
+          "USD",
+          "SO-DEMO-GFW-001",
+          today,
+          fiber2,
+          "800",
+          "50.00",
+          buyer(FinanceDemoSeeder.CUSTOMER_GLOBAL),
+          List.of(
+              instalment(total("800", "50.00"), Method.BANK_TRANSFER, today.plusDays(30), null)));
+    } finally {
+      TenantContext.setCurrentUserId(callerId);
+    }
 
     log.info("Successfully provisioned sales demo orders for tenant: {}", tenantId);
   }
 
-  private UUID findPartner(UUID tenantId, String name) {
+  private TradingPartnerDto findPartner(UUID tenantId, String name) {
     List<TradingPartnerDto> matches = tradingPartnerService.searchByName(tenantId, name);
     if (matches.isEmpty()) {
       throw new IllegalStateException("Demo customer not found for sales order seeding: " + name);
     }
-    return matches.get(0).getId();
+    return matches.get(0);
+  }
+
+  /** The customer's buyer in the partner demo: the person who approves its orders here. */
+  private static ContactSpec buyer(String customerName) {
+    return PartnerNetworkDemoData.CUSTOMERS.stream()
+        .filter(customer -> customer.name().equals(customerName))
+        .flatMap(customer -> customer.contacts().stream())
+        .filter(contact -> contact.role() == PartnerContactRole.BUYER)
+        .findFirst()
+        .orElseThrow(
+            () -> new IllegalStateException("The partner demo names no buyer for " + customerName));
+  }
+
+  private static BigDecimal total(String qty, String unitPrice) {
+    return new BigDecimal(qty)
+        .multiply(new BigDecimal(unitPrice))
+        .setScale(2, RoundingMode.HALF_UP);
+  }
+
+  /** One plan line as sales would enter it: an amount, a method and the dates agreed. */
+  private static PaymentPlanInput.Row instalment(
+      BigDecimal amount, Method method, LocalDate expectedDate, LocalDate chequePaymentDate) {
+    return new PaymentPlanInput.Row(
+        null,
+        Kind.INSTALMENT,
+        amount,
+        method,
+        DateTrigger.EXPLICIT_DATE,
+        expectedDate,
+        chequePaymentDate);
   }
 
   private void confirmedOrder(
-      UUID partnerId,
+      TradingPartnerDto customer,
       String currency,
       String reference,
       LocalDate orderDate,
       ProductDto product,
       String qty,
-      String unitPrice) {
+      String unitPrice,
+      ContactSpec approver,
+      List<PaymentPlanInput.Row> planRows) {
+    UUID approverContact = approverContact(customer, approver);
+    boolean byCheque = planRows.stream().anyMatch(row -> row.method() == Method.CHEQUE);
+
     CreateSalesOrderRequest req = new CreateSalesOrderRequest();
-    req.setPartnerId(partnerId);
+    req.setPartnerId(customer.getId());
     req.setCustomerReference(reference);
     req.setOrderDate(orderDate);
     req.setNotes("Demo seeded sales order");
@@ -96,9 +204,36 @@ public class SalesDemoSeeder {
                 .unitPrice(new BigDecimal(unitPrice))
                 .currency(currency)
                 .build()));
+    // Where the tenant agrees the own share of cheques, the customer pays with its own cheques.
+    req.setPaymentPlan(
+        new PaymentPlanInput(
+            List.of(
+                new PaymentPlanInput.CurrencyInput(
+                    currency, null, planRows, byCheque ? 100 : null))));
 
     SalesOrderDto order = salesOrderService.createOrder(req);
     // Fresh playground tenants confirm directly; an approval policy leaves the order pending.
     salesOrderService.confirmDemoSeedOrder(order.getId());
+    planAgreement.agree(order.getId(), approver.name(), approverContact);
+  }
+
+  /**
+   * Puts the approver on the customer's card as an e-mail contact point, the address an approval
+   * authority is granted for, and returns that contact point. The partner demo's people records are
+   * a separate list and are left to {@link PartnerNetworkDemoSeeder}.
+   */
+  private UUID approverContact(TradingPartnerDto customer, ContactSpec approver) {
+    if (customer.getOrganizationId() == null) {
+      throw new IllegalStateException(
+          "A demo customer has no organisation card for its approver: " + approver.name());
+    }
+    Contact contact =
+        contactService.reuseOrCreateOnboardingContact(
+            new ContactService.OnboardingContact(approver.email(), ContactType.EMAIL));
+    OrganizationContact onCard =
+        contactAssignments.ensureOnboardingContact(
+            customer.getOrganizationId(), contact.getId(), false);
+    onCard.setLabel(approver.name());
+    return contact.getId();
   }
 }

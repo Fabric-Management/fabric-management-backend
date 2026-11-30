@@ -247,7 +247,8 @@ class CollectionPostingServiceTest {
                         date,
                         now,
                         null,
-                        "Customer paid in cash"),
+                        "Customer paid in cash",
+                        true),
                     actor))
         .isInstanceOf(ClosedFinancialPeriodException.class);
     verifyNoInteractions(paymentService);
@@ -269,7 +270,8 @@ class CollectionPostingServiceTest {
             date,
             now,
             "NORTHBANK-TRANSFER-42",
-            "Bank credit confirmed"),
+            "Bank credit confirmed",
+            true),
         actor);
     verify(paymentService, times(1))
         .createPayment(
@@ -332,7 +334,8 @@ class CollectionPostingServiceTest {
                         date,
                         now,
                         null,
-                        "Customer paid in cash"),
+                        "Customer paid in cash",
+                        true),
                     actor))
         .isInstanceOfSatisfying(
             CollectionRuleException.class,
@@ -352,7 +355,8 @@ class CollectionPostingServiceTest {
         date,
         now,
         actor,
-        "Cheque cleared");
+        "Cheque cleared",
+        false);
 
     verify(matches).saveAndFlush(any());
     verify(chequeApplications, never()).pending(any(), any());
@@ -552,6 +556,7 @@ class CollectionPostingServiceTest {
         new BigDecimal(amount),
         date,
         now,
-        "Bank credit matched to buyer instalment");
+        "Bank credit matched to buyer instalment",
+        true);
   }
 }

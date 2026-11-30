@@ -1,12 +1,16 @@
 package com.fabricmanagement.finance.collection.app;
 
-import static com.fabricmanagement.finance.collection.dto.ChequeHandoverDtos.*;
+import static com.fabricmanagement.finance.collection.app.CollectionChequeProposal.MAX_APPLICATIONS;
+import static com.fabricmanagement.finance.collection.dto.CollectionReceiptChequeDtos.*;
 
 import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
+import com.fabricmanagement.finance.collection.app.CollectionChequeProposal.Application;
+import com.fabricmanagement.finance.collection.app.CollectionChequeProposal.Line;
 import com.fabricmanagement.finance.collection.app.port.CollectionSourcePort;
 import com.fabricmanagement.finance.collection.domain.CollectionObligation;
 import com.fabricmanagement.finance.collection.domain.CollectionTypes.Method;
 import com.fabricmanagement.finance.collection.domain.exception.CollectionRuleException;
+import com.fabricmanagement.finance.collection.dto.CollectionReceiptDtos.LineIntent;
 import com.fabricmanagement.finance.collection.infra.repository.CollectionChequeRepository;
 import com.fabricmanagement.finance.collection.infra.repository.CollectionObligationRepository;
 import com.fabricmanagement.finance.collection.security.CollectionAccessService;
@@ -30,6 +34,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * Previews the cheque lines of a receipt (PAYMENT-PLAN-16 S3) with the PAYMENT-PLAN-8 rules. The
+ * receipt preview calls it for its cheque lines inside its own read-only transaction.
+ */
 @Service
 @RequiredArgsConstructor
 public class CollectionChequePreviewService {
@@ -52,16 +60,16 @@ public class CollectionChequePreviewService {
   private final CollectionSourcePort source;
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-  public Preview preview(PreviewRequest request, UUID actor) {
+  public ChequePreview preview(Request request, UUID actor) {
     var write = access.reach(actor, "write");
     if (write.scope() == null) throw new AccessDeniedException("Missing finance permission: write");
-    List<PreviewRowInput> rows = request.rows();
+    List<Line> rows = request.rows();
     validateShape(rows);
     UUID tenant = TenantContext.requireTenantId();
     var currencies =
         rows.stream()
-            .filter(row -> row.intent() != RowIntent.NONE && row.currency() != null)
-            .map(PreviewRowInput::currency)
+            .filter(row -> row.intent() != LineIntent.NONE && row.currency() != null)
+            .map(Line::currency)
             .collect(Collectors.toSet());
     var read = currencies.isEmpty() ? null : access.reach(actor, "read");
     var candidates =
@@ -69,7 +77,8 @@ public class CollectionChequePreviewService {
             ? List.<CollectionChequeProposal.Candidate>of()
             : candidates(tenant, request, read, write, currencies);
     var proposal =
-        new CollectionChequeProposal(rows, candidates, recordedReferences(tenant, request));
+        new CollectionChequeProposal(
+            rows, candidates, recordedReferences(tenant, request), request.budget());
     var coveredOrders = proposal.coveredOrders();
     if (coveredOrders.isEmpty()) return proposal.result(List.of());
 
@@ -89,20 +98,20 @@ public class CollectionChequePreviewService {
     return proposal.result(proposal.compare(agreementRows, read, facts));
   }
 
-  private static void validateShape(List<PreviewRowInput> rows) {
-    if (rows.stream().map(PreviewRowInput::rowKey).distinct().count() != rows.size())
+  private static void validateShape(List<Line> rows) {
+    if (rows.stream().map(Line::rowKey).distinct().count() != rows.size())
       throw CollectionRuleException.invalid("Each cheque row must have a distinct key");
     if (rows.stream()
-        .anyMatch(row -> row.intent() != RowIntent.FIXED && !row.applications().isEmpty()))
+        .anyMatch(row -> row.intent() != LineIntent.FIXED && !row.applications().isEmpty()))
       throw CollectionRuleException.invalid("Only fixed cheque rows may contain applications");
     if (rows.stream().mapToInt(row -> row.applications().size()).sum() > MAX_APPLICATIONS)
       throw CollectionRuleException.invalid(
-          "CHEQUE_HANDOVER_APPLICATION_LIMIT", "A handover can have at most 500 applications");
+          "RECEIPT_ALLOCATION_LIMIT", "A receipt can have at most 500 allocations");
   }
 
   private List<CollectionChequeProposal.Candidate> candidates(
       UUID tenant,
-      PreviewRequest request,
+      Request request,
       CollectionAccessService.Reach read,
       CollectionAccessService.Reach write,
       Set<String> currencies) {
@@ -117,7 +126,7 @@ public class CollectionChequePreviewService {
     var requested =
         request.rows().stream()
             .flatMap(row -> row.applications().stream())
-            .map(ApplicationInput::obligationId)
+            .map(Application::obligationId)
             .collect(Collectors.toSet());
     var fixed = new HashMap<UUID, CollectionChequeProposal.Candidate>();
     var leadingByCurrency = new HashMap<String, TreeSet<CollectionChequeProposal.Candidate>>();
@@ -170,8 +179,7 @@ public class CollectionChequePreviewService {
     }
   }
 
-  private Set<CollectionChequeProposal.Reference> recordedReferences(
-      UUID tenant, PreviewRequest request) {
+  private Set<CollectionChequeProposal.Reference> recordedReferences(UUID tenant, Request request) {
     var references =
         request.rows().stream()
             .map(CollectionChequeProposal.Reference::of)
@@ -206,5 +214,23 @@ public class CollectionChequePreviewService {
             cb.isTrue(root.get("isActive")),
             cb.isFalse(root.get("cancelled")),
             cb.equal(root.get("method"), Method.CHEQUE));
+  }
+
+  /**
+   * The cheque lines of one receipt preview.
+   *
+   * @param budget the allocations the receipt's money lines leave for the cheques, of the 500 one
+   *     receipt may hold
+   */
+  public record Request(
+      UUID partnerId,
+      UUID targetObligationId,
+      boolean includeOtherObligations,
+      List<Line> rows,
+      int budget) {
+    public Request(
+        UUID partnerId, UUID targetObligationId, boolean includeOtherObligations, List<Line> rows) {
+      this(partnerId, targetObligationId, includeOtherObligations, rows, MAX_APPLICATIONS);
+    }
   }
 }

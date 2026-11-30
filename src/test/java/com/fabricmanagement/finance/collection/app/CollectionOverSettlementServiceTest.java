@@ -193,7 +193,8 @@ class CollectionOverSettlementServiceTest {
         "Customer overpaid",
         null,
         null,
-        release);
+        release,
+        null);
   }
 
   ResolveOverSettlement reapply(String amount, CollectionObligation to) {
@@ -207,6 +208,7 @@ class CollectionOverSettlementServiceTest {
         "Belongs to the next instalment",
         to.getId(),
         to.getVersion(),
+        null,
         null);
   }
 
@@ -443,6 +445,7 @@ class CollectionOverSettlementServiceTest {
             "Why",
             target.getId(),
             0L,
+            null,
             null);
     var withoutTarget =
         new ResolveOverSettlement(
@@ -453,6 +456,7 @@ class CollectionOverSettlementServiceTest {
             on,
             now,
             "Why",
+            null,
             null,
             null,
             null);
@@ -509,6 +513,7 @@ class CollectionOverSettlementServiceTest {
             second.minusDays(1),
             now,
             "Too early",
+            null,
             null,
             null,
             null);

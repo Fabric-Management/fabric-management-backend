@@ -33,6 +33,8 @@ class CollectionChequeQueryAccessTest {
   @Mock CollectionChequeEventRepository events;
   @Mock CollectionExpectationRepository expectations;
   @Mock PaymentRepository payments;
+  // Answers no receipt for any cheque: the default empty map.
+  @Mock CollectionReceiptLinks receiptLinks;
   @InjectMocks CollectionQueryService queries;
   UUID tenant = UUID.randomUUID(),
       actor = UUID.randomUUID(),

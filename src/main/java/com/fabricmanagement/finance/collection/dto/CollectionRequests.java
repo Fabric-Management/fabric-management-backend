@@ -35,7 +35,12 @@ public final class CollectionRequests {
       @NotBlank
           @Size(max = 1000)
           @Schema(maxLength = 1000, requiredMode = Schema.RequiredMode.REQUIRED)
-          String reason) {}
+          String reason,
+      @Schema(
+              nullable = true,
+              description =
+                  "Confirms counting money against an instalment agreed by cheque (COL-D-079)")
+          Boolean confirmsAgreedCheque) {}
 
   @Schema(name = "FinanceCollectionReceiptRequest")
   public record Receipt(
@@ -54,7 +59,12 @@ public final class CollectionRequests {
       @NotBlank
           @Size(max = 1000)
           @Schema(maxLength = 1000, requiredMode = Schema.RequiredMode.REQUIRED)
-          String reason) {}
+          String reason,
+      @Schema(
+              nullable = true,
+              description =
+                  "Confirms counting money against an instalment agreed by cheque (COL-D-079)")
+          Boolean confirmsAgreedCheque) {}
 
   @Schema(name = "FinanceCollectionReverseMatchRequest")
   public record Reverse(
@@ -104,7 +114,13 @@ public final class CollectionRequests {
                   "REFUND only. When the payment's money is allocated to invoices, release the"
                       + " newest allocations until the refund fits; otherwise the refund is"
                       + " refused. Never done silently.")
-          Boolean releaseInvoiceAllocations) {}
+          Boolean releaseInvoiceAllocations,
+      @Schema(
+              nullable = true,
+              description =
+                  "REAPPLY only: confirms moving money to an instalment agreed by cheque"
+                      + " (COL-D-079)")
+          Boolean confirmsAgreedCheque) {}
 
   @Schema(name = "FinanceCollectionSettleRefundRequest")
   public record SettleRefund(

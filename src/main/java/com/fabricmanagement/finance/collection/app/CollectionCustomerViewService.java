@@ -4,15 +4,17 @@ import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
 import com.fabricmanagement.finance.collection.domain.CollectionAmounts;
 import com.fabricmanagement.finance.collection.domain.CollectionCheque;
 import com.fabricmanagement.finance.collection.domain.CollectionChequeApplication;
-import com.fabricmanagement.finance.collection.domain.CollectionChequeHandover;
 import com.fabricmanagement.finance.collection.domain.CollectionObligation;
+import com.fabricmanagement.finance.collection.domain.CollectionReceipt;
+import com.fabricmanagement.finance.collection.domain.CollectionReceiptLine;
 import com.fabricmanagement.finance.collection.domain.CollectionTypes.ChequeState;
 import com.fabricmanagement.finance.collection.dto.CollectionDtos;
 import com.fabricmanagement.finance.collection.infra.repository.CollectionChequeApplicationRepository;
-import com.fabricmanagement.finance.collection.infra.repository.CollectionChequeHandoverRepository;
 import com.fabricmanagement.finance.collection.infra.repository.CollectionChequeRepository;
 import com.fabricmanagement.finance.collection.infra.repository.CollectionObligationRepository;
 import com.fabricmanagement.finance.collection.infra.repository.CollectionPaymentMatchRepository;
+import com.fabricmanagement.finance.collection.infra.repository.CollectionReceiptLineRepository;
+import com.fabricmanagement.finance.collection.infra.repository.CollectionReceiptRepository;
 import com.fabricmanagement.finance.collection.security.CollectionAccessService;
 import com.fabricmanagement.finance.payment.domain.Payment;
 import com.fabricmanagement.finance.payment.infra.repository.PaymentRepository;
@@ -20,7 +22,6 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -59,7 +60,9 @@ public class CollectionCustomerViewService {
   private final CollectionChequeRepository cheques;
   private final CollectionChequeApplicationRepository applications;
   private final CollectionObligationRepository obligations;
-  private final CollectionChequeHandoverRepository handovers;
+  private final CollectionReceiptLinks receiptLinks;
+  private final CollectionReceiptLineRepository receiptLines;
+  private final CollectionReceiptRepository receipts;
 
   @Transactional(readOnly = true)
   public CollectionDtos.CustomerAvailability availability(UUID partnerId, UUID actor) {
@@ -96,6 +99,7 @@ public class CollectionCustomerViewService {
                     Collectors.toMap(
                         CollectionPaymentMatchRepository.Balance::getId,
                         CollectionPaymentMatchRepository.Balance::getAmount));
+    var receiptOf = receiptsOf(tenant, visible);
     for (var payment : visible) {
       var value = available.get(payment.getId());
       if (!value.eligible() || value.available().signum() <= 0) continue;
@@ -114,7 +118,13 @@ public class CollectionCustomerViewService {
                   CollectionAmounts.text(value.available(), currency),
                   CollectionAmounts.text(
                       invoiced.getOrDefault(payment.getId(), BigDecimal.ZERO), currency),
-                  value.clearedChequeId()),
+                  value.clearedChequeId(),
+                  receiptOf.containsKey(payment.getId())
+                      ? receiptOf.get(payment.getId()).getId()
+                      : null,
+                  receiptOf.containsKey(payment.getId())
+                      ? receiptOf.get(payment.getId()).getReceiptNumber()
+                      : null),
               value.available());
     }
 
@@ -141,26 +151,15 @@ public class CollectionCustomerViewService {
                 ? List.<CollectionObligation>of()
                 : obligations.findByTenantIdAndIdIn(tenant, targetIds))
             .stream().collect(Collectors.toMap(CollectionObligation::getId, Function.identity()));
-    var handoverIds =
-        all.stream()
-            .map(CollectionCheque::getHandoverId)
-            .filter(Objects::nonNull)
-            .collect(Collectors.toSet());
-    var handoverNumbers =
-        handoverIds.isEmpty()
-            ? Map.<UUID, String>of()
-            : handovers.findByTenantIdAndIdIn(tenant, handoverIds).stream()
-                .collect(
-                    Collectors.toMap(
-                        CollectionChequeHandover::getId,
-                        CollectionChequeHandover::getHandoverNumber));
+    var chequeReceiptOf =
+        receiptLinks.ofCheques(tenant, all.stream().map(CollectionCheque::getId).toList(), read);
     var history = new ArrayList<CollectionDtos.HeldCheque>();
     for (var cheque : held) {
       var rows = byCheque.getOrDefault(cheque.getId(), List.of());
       if (!visible(read, tenant, cheque, rows, targets)) continue;
       BigDecimal applied = total(rows);
       BigDecimal left = cheque.getAmount().subtract(applied).max(BigDecimal.ZERO);
-      var item = cheque(cheque, applied, left, handoverNumbers);
+      var item = cheque(cheque, applied, left, chequeReceiptOf);
       if (left.signum() > 0)
         lines.computeIfAbsent(cheque.getCurrency(), Line::new).cheque(item, left);
       else history.add(item);
@@ -168,7 +167,7 @@ public class CollectionCustomerViewService {
     for (var cheque : past.getContent()) {
       var rows = byCheque.getOrDefault(cheque.getId(), List.of());
       if (visible(read, tenant, cheque, rows, targets))
-        history.add(cheque(cheque, total(rows), BigDecimal.ZERO, handoverNumbers));
+        history.add(cheque(cheque, total(rows), BigDecimal.ZERO, chequeReceiptOf));
     }
     history.sort(
         java.util.Comparator.comparing(CollectionDtos.HeldCheque::receivedOn)
@@ -180,6 +179,28 @@ public class CollectionCustomerViewService {
         history,
         paymentsTruncated,
         past.hasNext());
+  }
+
+  /** The receipt each payment was recorded on, in two batch reads (PAYMENT-PLAN-16). */
+  private Map<UUID, CollectionReceipt> receiptsOf(UUID tenant, List<Payment> paid) {
+    if (paid.isEmpty()) return Map.of();
+    var lines =
+        receiptLines.findByTenantIdAndPaymentIdIn(
+            tenant, paid.stream().map(Payment::getId).toList());
+    if (lines.isEmpty()) return Map.of();
+    var byId =
+        receipts
+            .findByTenantIdAndIdIn(
+                tenant,
+                lines.stream().map(CollectionReceiptLine::getReceiptId).collect(Collectors.toSet()))
+            .stream()
+            .collect(Collectors.toMap(CollectionReceipt::getId, Function.identity()));
+    var result = new java.util.HashMap<UUID, CollectionReceipt>();
+    for (var line : lines) {
+      var receipt = byId.get(line.getReceiptId());
+      if (receipt != null) result.put(line.getPaymentId(), receipt);
+    }
+    return result;
   }
 
   private static boolean visible(
@@ -210,7 +231,7 @@ public class CollectionCustomerViewService {
       CollectionCheque cheque,
       BigDecimal applied,
       BigDecimal available,
-      Map<UUID, String> handoverNumbers) {
+      Map<UUID, CollectionReceiptLinks.Link> receiptOf) {
     String currency = cheque.getCurrency();
     return new CollectionDtos.HeldCheque(
         cheque.getId(),
@@ -225,8 +246,10 @@ public class CollectionCustomerViewService {
         CollectionAmounts.text(cheque.getAmount(), currency),
         CollectionAmounts.text(applied, currency),
         CollectionAmounts.text(available, currency),
-        cheque.getHandoverId(),
-        cheque.getHandoverId() == null ? null : handoverNumbers.get(cheque.getHandoverId()));
+        receiptOf.containsKey(cheque.getId()) ? receiptOf.get(cheque.getId()).receiptId() : null,
+        receiptOf.containsKey(cheque.getId())
+            ? receiptOf.get(cheque.getId()).receiptNumber()
+            : null);
   }
 
   /** One currency's two lines, accumulated separately and never added together. */
