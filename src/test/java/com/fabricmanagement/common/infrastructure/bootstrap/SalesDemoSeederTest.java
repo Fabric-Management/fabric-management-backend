@@ -13,6 +13,20 @@ import static org.mockito.Mockito.when;
 
 import com.fabricmanagement.common.infrastructure.events.DomainEventPublisher;
 import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
+import com.fabricmanagement.common.infrastructure.security.PermissionKey;
+import com.fabricmanagement.flowboard.board.app.BoardService;
+import com.fabricmanagement.flowboard.board.domain.Board;
+import com.fabricmanagement.flowboard.board.domain.BoardType;
+import com.fabricmanagement.flowboard.board.dto.CreateBoardRequest;
+import com.fabricmanagement.flowboard.board.infra.repository.BoardRepository;
+import com.fabricmanagement.flowboard.routing.app.RoutingEligibilityService;
+import com.fabricmanagement.flowboard.routing.app.RoutingPoolConfigurationService;
+import com.fabricmanagement.flowboard.routing.domain.RoutingPoolKey;
+import com.fabricmanagement.flowboard.routing.domain.RoutingReason;
+import com.fabricmanagement.flowboard.routing.domain.RoutingRecords.Pool;
+import com.fabricmanagement.flowboard.routing.domain.port.out.EffectivePermissionUserQueryPort;
+import com.fabricmanagement.flowboard.routing.domain.port.out.RoutingUserQueryPort;
+import com.fabricmanagement.flowboard.routing.infra.repository.RoutingRepository;
 import com.fabricmanagement.platform.communication.app.ContactService;
 import com.fabricmanagement.platform.communication.domain.Contact;
 import com.fabricmanagement.platform.communication.domain.ContactType;
@@ -43,6 +57,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,6 +81,12 @@ class SalesDemoSeederTest {
   @Mock private DemoSeedPlanAgreement planAgreement;
   @Mock private ContactService contactService;
   @Mock private OrganizationContactAssignmentService contactAssignments;
+  @Mock private BoardService boardService;
+  @Mock private BoardRepository boardRepository;
+  @Mock private EffectivePermissionUserQueryPort permissionHolders;
+  @Mock private RoutingEligibilityService routingEligibility;
+  @Mock private RoutingPoolConfigurationService routingPools;
+  @Mock private RoutingRepository routingRepository;
 
   private SalesDemoSeeder seeder;
 
@@ -99,6 +120,12 @@ class SalesDemoSeederTest {
         planAgreement,
         contactService,
         contactAssignments,
+        boardService,
+        boardRepository,
+        permissionHolders,
+        routingEligibility,
+        routingPools,
+        routingRepository,
         clock);
   }
 
@@ -283,5 +310,90 @@ class SalesDemoSeederTest {
     verify(salesOrderService, never()).createOrder(any());
     verify(salesOrderService, never()).confirmDemoSeedOrder(any());
     verify(planAgreement, never()).agree(any(), any(), any());
+  }
+
+  @Test
+  void createsTheGlobalBoardTheFollowUpTasksNeedWhenThePlaygroundHasNone() {
+    stubOrders();
+    when(boardRepository.findByTenantIdAndBoardType(TENANT_ID, BoardType.GLOBAL))
+        .thenReturn(Optional.empty());
+
+    seeder.seedFor(TENANT_ID);
+
+    ArgumentCaptor<CreateBoardRequest> board = ArgumentCaptor.forClass(CreateBoardRequest.class);
+    verify(boardService).createBoard(board.capture());
+    assertThat(board.getValue().boardType()).isEqualTo(BoardType.GLOBAL);
+  }
+
+  @Test
+  void keepsAnExistingGlobalBoard() {
+    stubOrders();
+    when(boardRepository.findByTenantIdAndBoardType(TENANT_ID, BoardType.GLOBAL))
+        .thenReturn(Optional.of(mock(Board.class)));
+
+    seeder.seedFor(TENANT_ID);
+
+    verify(boardService, never()).createBoard(any());
+    verify(salesOrderService, times(3)).confirmDemoSeedOrder(any());
+  }
+
+  @Test
+  void putsEveryUserWhoMayOwnTheWorkInTheFollowUpPoolWhenThereIsNone() {
+    stubOrders();
+    UUID owner = UUID.randomUUID();
+    UUID financeOnly = UUID.randomUUID();
+    UUID inactive = UUID.randomUUID();
+    when(routingRepository.pool(TENANT_ID, RoutingPoolKey.COLLECTION_FOLLOW_UP))
+        .thenReturn(Optional.empty());
+    when(permissionHolders.findUsersWithAction(TENANT_ID, PermissionKey.FLOWBOARD_WRITE))
+        .thenReturn(Set.of(owner, inactive));
+    when(permissionHolders.findUsersWithAction(TENANT_ID, PermissionKey.FINANCE_READ))
+        .thenReturn(Set.of(owner, financeOnly, inactive));
+    var active = new RoutingUserQueryPort.UserPermissions(TENANT_ID, owner, "Owner", true, null);
+    var gone = new RoutingUserQueryPort.UserPermissions(TENANT_ID, inactive, "Left", false, null);
+    when(routingEligibility.user(TENANT_ID, owner)).thenReturn(active);
+    when(routingEligibility.user(TENANT_ID, inactive)).thenReturn(gone);
+    when(routingEligibility.candidacy(TENANT_ID, active, RoutingPoolKey.COLLECTION_FOLLOW_UP))
+        .thenReturn(List.of());
+    when(routingEligibility.candidacy(TENANT_ID, gone, RoutingPoolKey.COLLECTION_FOLLOW_UP))
+        .thenReturn(List.of(RoutingReason.INACTIVE));
+
+    seeder.seedFor(TENANT_ID);
+
+    verify(routingPools)
+        .configure(TENANT_ID, RoutingPoolKey.COLLECTION_FOLLOW_UP, null, Set.of(owner));
+  }
+
+  @Test
+  void keepsAnExistingFollowUpPool() {
+    stubOrders();
+    when(routingRepository.pool(TENANT_ID, RoutingPoolKey.COLLECTION_FOLLOW_UP))
+        .thenReturn(
+            Optional.of(new Pool(UUID.randomUUID(), RoutingPoolKey.COLLECTION_FOLLOW_UP, 1L)));
+
+    seeder.seedFor(TENANT_ID);
+
+    verify(routingPools, never()).configure(any(), any(), any(), any());
+  }
+
+  @Test
+  void leavesThePoolUnsetWhenNobodyMayOwnTheWork() {
+    stubOrders();
+    when(routingRepository.pool(TENANT_ID, RoutingPoolKey.COLLECTION_FOLLOW_UP))
+        .thenReturn(Optional.empty());
+    when(permissionHolders.findUsersWithAction(any(), any())).thenReturn(Set.of());
+
+    seeder.seedFor(TENANT_ID);
+
+    verify(routingPools, never()).configure(any(), any(), any(), any());
+    verify(salesOrderService, times(3)).confirmDemoSeedOrder(any());
+  }
+
+  private void stubOrders() {
+    ProductDto fiber = fiber();
+    when(productFacade.findCanonicalFiberProduct(any())).thenReturn(Optional.of(fiber));
+    when(tradingPartnerService.searchByName(any(), any())).thenReturn(List.of(customer()));
+    when(salesOrderService.createOrder(any(CreateSalesOrderRequest.class)))
+        .thenAnswer(i -> SalesOrderDto.builder().id(UUID.randomUUID()).build());
   }
 }

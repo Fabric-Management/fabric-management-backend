@@ -2,6 +2,15 @@ package com.fabricmanagement.common.infrastructure.bootstrap;
 
 import com.fabricmanagement.common.infrastructure.bootstrap.PartnerNetworkDemoData.ContactSpec;
 import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
+import com.fabricmanagement.flowboard.board.app.BoardService;
+import com.fabricmanagement.flowboard.board.domain.BoardType;
+import com.fabricmanagement.flowboard.board.dto.CreateBoardRequest;
+import com.fabricmanagement.flowboard.board.infra.repository.BoardRepository;
+import com.fabricmanagement.flowboard.routing.app.RoutingEligibilityService;
+import com.fabricmanagement.flowboard.routing.app.RoutingPoolConfigurationService;
+import com.fabricmanagement.flowboard.routing.domain.RoutingPoolKey;
+import com.fabricmanagement.flowboard.routing.domain.port.out.EffectivePermissionUserQueryPort;
+import com.fabricmanagement.flowboard.routing.infra.repository.RoutingRepository;
 import com.fabricmanagement.platform.communication.app.ContactService;
 import com.fabricmanagement.platform.communication.domain.Contact;
 import com.fabricmanagement.platform.communication.domain.ContactType;
@@ -26,8 +35,10 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -50,6 +61,13 @@ import org.springframework.transaction.annotation.Transactional;
  * for a cheque instalment can be shown (COL-D-079); the other two orders have one bank-transfer
  * instalment each.
  *
+ * <p>An activated plan opens a collection follow-up task. The task needs the tenant's GLOBAL board,
+ * and routing gives it an owner from the COLLECTION_FOLLOW_UP pool. A fresh playground has neither,
+ * so the seeder sets both up first when they are missing: without the board the follow-up listener
+ * refuses every instalment, and without the pool routing opens a failure whose alert nobody in a
+ * playground may receive; either way the events are retried forever. The pool gets every user who
+ * may own the work (FlowBoard write and finance read).
+ *
  * <p>Runs in its OWN transaction ({@link Propagation#REQUIRES_NEW}) and is invoked from {@link
  * DemoTransactionSeeder} inside a try/catch, so any failure here (e.g. the confirm rule-engine
  * path) can never roll back the finance demo or fail playground init — worst case the
@@ -66,6 +84,12 @@ public class SalesDemoSeeder {
   private final DemoSeedPlanAgreement planAgreement;
   private final ContactService contactService;
   private final OrganizationContactAssignmentService contactAssignments;
+  private final BoardService boardService;
+  private final BoardRepository boardRepository;
+  private final EffectivePermissionUserQueryPort permissionHolders;
+  private final RoutingEligibilityService routingEligibility;
+  private final RoutingPoolConfigurationService routingPools;
+  private final RoutingRepository routingRepository;
   private final Clock clock;
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -85,6 +109,8 @@ public class SalesDemoSeeder {
       TenantContext.setCurrentUserId(SystemUser.ID);
     }
     try {
+      ensureGlobalBoard(tenantId);
+      ensureCollectionFollowUpPool(tenantId);
       TradingPartnerDto caledonian = findPartner(tenantId, FinanceDemoSeeder.CUSTOMER_CALEDONIAN);
       TradingPartnerDto europa = findPartner(tenantId, FinanceDemoSeeder.CUSTOMER_EUROPA);
       TradingPartnerDto global = findPartner(tenantId, FinanceDemoSeeder.CUSTOMER_GLOBAL);
@@ -161,6 +187,47 @@ public class SalesDemoSeeder {
     return new BigDecimal(qty)
         .multiply(new BigDecimal(unitPrice))
         .setScale(2, RoundingMode.HALF_UP);
+  }
+
+  /** The board collection follow-up tasks go to; created once, kept when it already exists. */
+  private void ensureGlobalBoard(UUID tenantId) {
+    if (boardRepository.findByTenantIdAndBoardType(tenantId, BoardType.GLOBAL).isPresent()) {
+      return;
+    }
+    boardService.createBoard(
+        new CreateBoardRequest(
+            "Company board",
+            BoardType.GLOBAL,
+            null,
+            null,
+            "Shared work, such as collection follow-ups"));
+  }
+
+  /** The pool that gives each follow-up an owner; set up once, kept when it already exists. */
+  private void ensureCollectionFollowUpPool(UUID tenantId) {
+    RoutingPoolKey key = RoutingPoolKey.COLLECTION_FOLLOW_UP;
+    if (routingRepository.pool(tenantId, key).isPresent()) {
+      return;
+    }
+    Set<UUID> members = null;
+    for (var permission : key.requiredPermissions()) {
+      Set<UUID> holders = permissionHolders.findUsersWithAction(tenantId, permission);
+      if (members == null) {
+        members = new LinkedHashSet<>(holders);
+      } else {
+        members.retainAll(holders);
+      }
+    }
+    members.removeIf(
+        user ->
+            !routingEligibility
+                .candidacy(tenantId, routingEligibility.user(tenantId, user), key)
+                .isEmpty());
+    if (members.isEmpty()) {
+      log.warn("No user may own collection follow-ups; pool not set up for tenant: {}", tenantId);
+      return;
+    }
+    routingPools.configure(tenantId, key, null, members);
   }
 
   /** One plan line as sales would enter it: an amount, a method and the dates agreed. */
