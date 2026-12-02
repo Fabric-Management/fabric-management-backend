@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Fail when Dependency-Check suppressions are expired, undated, or near expiry."""
+"""Fail when Dependency-Check suppressions are expired, undated, or near expiry.
+
+Before go-live the suppressions are undated by Fatih's decision of 2026-12-02: CI passes
+--allow-undated, which reports undated rules without failing. Dated rules are still checked. At
+go-live every rule gets a review date again and the flag is dropped from both workflows.
+"""
 
 from __future__ import annotations
 
@@ -71,7 +76,9 @@ def load_suppressions(path: Path) -> list[ET.Element]:
     return suppressions
 
 
-def check_suppressions(path: Path, warn_days: int, today: date) -> int:
+def check_suppressions(
+    path: Path, warn_days: int, today: date, allow_undated: bool = False
+) -> int:
     try:
         suppressions = load_suppressions(path)
     except ValueError as error:
@@ -79,15 +86,19 @@ def check_suppressions(path: Path, warn_days: int, today: date) -> int:
         return 1
 
     findings: list[str] = []
+    undated: list[str] = []
     expiries: list[date] = []
 
     for index, suppression in enumerate(suppressions, start=1):
         label = rule_label(suppression, index)
         raw_until = suppression.get("until")
         if raw_until is None:
-            findings.append(
-                f"UNDATED: {label} — until missing, days remaining: n/a"
-            )
+            if allow_undated:
+                undated.append(label)
+            else:
+                findings.append(
+                    f"UNDATED: {label} — until missing, days remaining: n/a"
+                )
             continue
 
         try:
@@ -111,15 +122,22 @@ def check_suppressions(path: Path, warn_days: int, today: date) -> int:
                 f"days remaining: {days_remaining}"
             )
 
+    for label in undated:
+        print(f"UNDATED (allowed before go-live): {label}")
+
     if findings:
         for finding in findings:
             print(finding)
         return 1
 
+    if not expiries:
+        print(f"clean: {len(suppressions)} rules, all undated (allowed before go-live)")
+        return 0
+
     next_expiry = min(expiries)
     days_remaining = (next_expiry - today).days
     print(
-        f"clean: {len(suppressions)} rules, next expiry "
+        f"clean: {len(suppressions)} rules ({len(undated)} undated), next expiry "
         f"{next_expiry.isoformat()} in {days_remaining} days"
     )
     return 0
@@ -141,13 +159,18 @@ def parse_args() -> argparse.Namespace:
         default=0,
         help="also report rules expiring within this many days (default: 0)",
     )
+    parser.add_argument(
+        "--allow-undated",
+        action="store_true",
+        help="report rules without an until date instead of failing (before go-live only)",
+    )
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
     today = datetime.now(timezone.utc).date()
-    return check_suppressions(args.file, args.warn_days, today)
+    return check_suppressions(args.file, args.warn_days, today, args.allow_undated)
 
 
 if __name__ == "__main__":
