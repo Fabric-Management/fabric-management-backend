@@ -1,6 +1,7 @@
 package com.fabricmanagement.platform.tenant.app;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.when;
@@ -14,6 +15,7 @@ import com.fabricmanagement.platform.communication.app.NotificationService;
 import com.fabricmanagement.testsupport.AbstractIntegrationTest;
 import com.fabricmanagement.testsupport.PendingSignupFixtures;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
@@ -94,6 +96,11 @@ class TenantResetServiceIntegrationTest extends AbstractIntegrationTest {
         "UPDATE common_user.common_user SET first_name = 'MutatedSeed' WHERE id = ?",
         mutatedSeedUserId);
 
+    // Signup seeds the demo and starts asynchronous follow-ups (collection follow-up tasks on the
+    // board, QC decisions, ...). A reset racing them deletes a parent while a listener is still
+    // writing its children; this test is about what a reset keeps, so it waits for them first.
+    awaitTenantEventsSettled(tenantId);
+
     tenantResetService.reset(
         new AuthenticatedUserContext(ownerId, "ADMIN", List.of(), null, tenantId));
 
@@ -108,6 +115,22 @@ class TenantResetServiceIntegrationTest extends AbstractIntegrationTest {
     assertThat(countAliasUsers(ownerAliasPattern, true)).isGreaterThan(0);
     assertThat(countAliasUsers(ownerAliasPattern, false)).isZero();
     assertThat(countRows("common_company.common_trading_partner", tenantId)).isGreaterThan(0);
+  }
+
+  /** Every event publication of the tenant has been delivered, and stays so for a moment. */
+  private void awaitTenantEventsSettled(UUID tenantId) {
+    await()
+        .atMost(Duration.ofSeconds(60))
+        .during(Duration.ofMillis(500))
+        .untilAsserted(
+            () ->
+                assertThat(
+                        jdbc.queryForObject(
+                            "SELECT count(*) FROM event_publication"
+                                + " WHERE serialized_event LIKE ? AND completion_date IS NULL",
+                            Integer.class,
+                            "%" + tenantId + "%"))
+                    .isZero());
   }
 
   private UUID findUserIdByContact(String contactValue) {
