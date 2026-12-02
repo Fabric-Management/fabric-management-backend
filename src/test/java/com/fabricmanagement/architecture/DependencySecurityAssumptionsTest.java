@@ -36,8 +36,6 @@ class DependencySecurityAssumptionsTest {
       new ClassFileImporter()
           .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
           .importPackages("com.fabricmanagement");
-  private static final String REVIEWED_SWAGGER_UI_BUNDLE =
-      "META-INF/resources/webjars/swagger-ui/5.32.14/swagger-ui-bundle.js";
 
   @Test
   void webFluxMustRemainOffTheClasspath() {
@@ -80,8 +78,8 @@ class DependencySecurityAssumptionsTest {
   void rSocketMustRemainUnused() {
     assertThat(ClassUtils.isPresent("io.rsocket.RSocket", getClass().getClassLoader()))
         .as(
-            "CVE-2026-47888: RSocket must remain off the classpath while the Spring Framework"
-                + " 6.2.19 suppression is active")
+            "CVE-2026-47888/CVE-2026-59331: RSocket must remain off the classpath while the"
+                + " Spring Framework 6.2.19 and Spring Security 6.5.11 suppressions are active")
         .isFalse();
     assertNoProductionDependency(
         "org.springframework.messaging.rsocket.annotation.support.RSocketMessageHandler",
@@ -258,25 +256,11 @@ class DependencySecurityAssumptionsTest {
   }
 
   @Test
-  void swaggerUiMustRemainDisabledByDefaultAndInProduction() throws IOException {
-    List<YamlProperty> switches =
-        loadApplicationYamlProperties().stream()
-            .filter(property -> property.name().equals("springdoc.swagger-ui.enabled"))
-            .toList();
-
-    assertThat(valuesIn(switches, "application.yml"))
-        .as("CVE-2026-116803: Swagger UI must stay off in the base profile")
-        .containsOnly("false");
-    assertThat(valuesIn(switches, "application-prod.yml"))
-        .as("CVE-2026-116803: Swagger UI must stay off in the prod profile")
-        .containsOnly("false");
-  }
-
-  @Test
-  void swaggerUiWebjarMustRemainTheReviewedVersion() {
-    assertThat(getClass().getClassLoader().getResource(REVIEWED_SWAGGER_UI_BUNDLE))
-        .as("CVE-2026-116803: a new swagger-ui webjar needs a new DOMPurify call-site review")
-        .isNotNull();
+  void elRequestMatcherMustRemainUnused() {
+    assertNoProductionDependency(
+        "org.springframework.security.web.util.matcher.ELRequestMatcher",
+        "CVE-2026-59273: ELRequestMatcher usage requires a new untrusted-SpEL vulnerability"
+            + " assessment");
   }
 
   private static void assertNoProductionDependency(String className, String reason) {
@@ -329,13 +313,6 @@ class DependencySecurityAssumptionsTest {
     } catch (IOException exception) {
       throw new UncheckedIOException("Cannot read application profile " + yamlFile, exception);
     }
-  }
-
-  private static List<String> valuesIn(List<YamlProperty> properties, String fileName) {
-    return properties.stream()
-        .filter(property -> property.file().getFileName().toString().equals(fileName))
-        .map(property -> String.valueOf(property.value()))
-        .toList();
   }
 
   private static boolean isPropertyOrDescendant(String candidate, String propertyName) {

@@ -22,6 +22,10 @@ public interface CollectionChequeApplicationRepository
   /** Every application of the cheque, reversed ones included: its history. */
   List<CollectionChequeApplication> findByTenantIdAndChequeId(UUID tenant, UUID cheque);
 
+  /** Every application of the cheques, reversed or not, in the order they were made. */
+  List<CollectionChequeApplication> findByTenantIdAndChequeIdInOrderByCreatedAtAscIdAsc(
+      UUID tenant, java.util.Collection<UUID> cheques);
+
   /** The cheque's applications that are not reversed: what it currently covers. */
   @Query(
       "select a from CollectionChequeApplication a where a.tenantId=:tenant and a.chequeId=:cheque"

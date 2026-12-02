@@ -93,6 +93,17 @@ public final class CollectionTypes {
     ENDORSED
   }
 
+  /**
+   * Who paid a receipt (COL-D-082): the debtor itself, another trading partner on file, or a party
+   * not on file whose name is typed. Whoever paid, the receipt stays on the debtor's account.
+   */
+  @Schema(name = "FinanceCollectionReceiptPayerKind", enumAsRef = true)
+  public enum PayerKind {
+    DEBTOR,
+    PARTNER,
+    NAMED
+  }
+
   /** Whether a customer's listed cheque drawer is a company or a person. */
   @Schema(name = "FinanceCollectionChequeDrawerType", enumAsRef = true)
   public enum DrawerType {

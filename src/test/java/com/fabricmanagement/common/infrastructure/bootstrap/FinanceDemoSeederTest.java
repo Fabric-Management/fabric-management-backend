@@ -1,6 +1,7 @@
 package com.fabricmanagement.common.infrastructure.bootstrap;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
@@ -137,8 +138,18 @@ class FinanceDemoSeederTest {
     verify(invoiceService, times(7)).issueInvoice(any());
     verify(invoiceService, times(7)).sendInvoice(any());
 
-    // 3 payments (1 inbound partial, 1 outbound full, 1 outbound partial).
-    verify(paymentService, times(3)).createPayment(any(CreatePaymentRequest.class));
+    // 3 payments against invoices (1 inbound partial, 1 outbound full, 1 outbound partial) and
+    // GBP 500 in cash from a customer with no order, allocated to nothing (PAYMENT-PLAN-16 S1).
+    verify(paymentService, times(4)).createPayment(any(CreatePaymentRequest.class));
+    verify(paymentService)
+        .createPayment(
+            argThat(
+                payment ->
+                    "INBOUND".equals(payment.direction())
+                        && "CASH".equals(payment.method())
+                        && "GBP".equals(payment.currency())
+                        && payment.amount().compareTo(new java.math.BigDecimal("500.00")) == 0
+                        && payment.allocations() == null));
   }
 
   @Test

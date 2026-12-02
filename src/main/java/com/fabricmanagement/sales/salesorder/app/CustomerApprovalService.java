@@ -130,9 +130,11 @@ public class CustomerApprovalService {
     Optional<DeliveryProposal> proposal = currentProposal(tenantId, order);
     List<SalesOrderLine> orderLines =
         lines.findBySalesOrderIdAndIsActiveTrueOrderByCreatedAtAsc(order.getId());
-    String reason = approvalBlock(tenantId, order, proposal.orElse(null), orderLines, now);
-    if (reason != null) {
-      throw refusal(reason, order);
+    ApprovalBlock block = approvalBlock(tenantId, order, proposal.orElse(null), orderLines, now);
+    if (block != null) {
+      throw block.plan() != null
+          ? SalesOrderPaymentPlanService.refusal(block.plan())
+          : refusal(block.reason(), order);
     }
     DeliveryProposal offered = proposal.orElseThrow();
     ApproverAuthorities.Approver approver = approvers.resolve(order).approver();
@@ -483,6 +485,17 @@ public class CustomerApprovalService {
     CustomerApproval open =
         all.stream().filter(value -> !value.getStatus().isClosed()).findFirst().orElse(null);
     String access = accessBlock(tenantId, order, actor);
+    ApprovalBlock approval =
+        access != null
+            ? ApprovalBlock.of(access)
+            : order.getFlowStage() != OrderFlowStage.PLANNED
+                ? ApprovalBlock.of(OrderFlowService.WRONG_STAGE)
+                : approvalBlock(
+                    tenantId,
+                    order,
+                    currentProposal(tenantId, order).orElse(null),
+                    lines.findBySalesOrderIdAndIsActiveTrueOrderByCreatedAtAsc(order.getId()),
+                    now);
     List<CustomerApprovalDtos.Capability> actions =
         List.of(
             CustomerApprovalDtos.Capability.of(
@@ -490,17 +503,8 @@ public class CustomerApprovalService {
                 access != null ? access : informationBlock(order)),
             CustomerApprovalDtos.Capability.of(
                 CustomerApprovalDtos.Action.SEND_FOR_APPROVAL,
-                access != null
-                    ? access
-                    : order.getFlowStage() != OrderFlowStage.PLANNED
-                        ? OrderFlowService.WRONG_STAGE
-                        : approvalBlock(
-                            tenantId,
-                            order,
-                            currentProposal(tenantId, order).orElse(null),
-                            lines.findBySalesOrderIdAndIsActiveTrueOrderByCreatedAtAsc(
-                                order.getId()),
-                            now)),
+                approval == null ? null : approval.reason(),
+                approval == null ? List.of() : approval.currencies()),
             CustomerApprovalDtos.Capability.of(
                 CustomerApprovalDtos.Action.RESEND_LINK,
                 access != null ? access : resendBlock(order, open, now)));
@@ -541,8 +545,43 @@ public class CustomerApprovalService {
     return hasEmail(order) ? null : "CONTACT_EMAIL_REQUIRED";
   }
 
-  /** Why the evaluated order cannot be sent for approval now, or null. */
-  private String approvalBlock(
+  /**
+   * Why the evaluated order cannot be sent for approval now. A reason that comes from the payment
+   * plan carries the plan's own answer, with the currencies it names.
+   */
+  private record ApprovalBlock(String reason, SalesOrderPaymentPlanService.SendBlock plan) {
+    static ApprovalBlock of(String reason) {
+      return reason == null ? null : new ApprovalBlock(reason, null);
+    }
+
+    List<String> currencies() {
+      return plan == null ? List.of() : plan.currencies();
+    }
+  }
+
+  /**
+   * Why the evaluated order cannot be sent for approval now, or null. The capability and the send
+   * command both ask here. The payment plan is asked last: every currency with an amount to pay
+   * needs a ready plan (COL-D-072).
+   */
+  private ApprovalBlock approvalBlock(
+      UUID tenantId,
+      SalesOrder order,
+      DeliveryProposal proposal,
+      List<SalesOrderLine> orderLines,
+      Instant now) {
+    String reason = orderBlock(tenantId, order, proposal, orderLines, now);
+    if (reason != null) {
+      return ApprovalBlock.of(reason);
+    }
+    return paymentPlans
+        .sendBlock(order)
+        .map(plan -> new ApprovalBlock(plan.reason(), plan))
+        .orElse(null);
+  }
+
+  /** What blocks the send apart from the payment plan, or null. */
+  private String orderBlock(
       UUID tenantId,
       SalesOrder order,
       DeliveryProposal proposal,

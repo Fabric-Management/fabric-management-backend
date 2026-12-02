@@ -2,11 +2,11 @@ package com.fabricmanagement.finance.collection.api.controller;
 
 import com.fabricmanagement.common.infrastructure.security.AuthenticatedUserContext;
 import com.fabricmanagement.common.infrastructure.web.ApiResponse;
-import com.fabricmanagement.finance.collection.app.CollectionChequeHandoverQueryService;
-import com.fabricmanagement.finance.collection.app.CollectionChequeHandoverService;
-import com.fabricmanagement.finance.collection.app.CollectionChequePreviewService;
-import com.fabricmanagement.finance.collection.dto.ChequeHandoverDtos;
-import com.fabricmanagement.finance.collection.dto.CollectionDtos;
+import com.fabricmanagement.finance.collection.app.CollectionReceiptPreviewService;
+import com.fabricmanagement.finance.collection.app.CollectionReceiptQueryService;
+import com.fabricmanagement.finance.collection.app.CollectionReceiptService;
+import com.fabricmanagement.finance.collection.dto.CollectionReceiptChequeDtos;
+import com.fabricmanagement.finance.collection.dto.CollectionReceiptDtos;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -30,72 +30,79 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+/** One receipt for everything a customer hands over in one visit (PAYMENT-PLAN-16). */
 @RestController
-@RequestMapping("/api/v1/finance/collections/cheque-handovers")
+@RequestMapping("/api/v1/finance/collections/receipts")
 @RequiredArgsConstructor
 @Tag(name = "Finance Collections")
-public class CollectionChequeHandoverController {
-  private final CollectionChequePreviewService previews;
-  private final CollectionChequeHandoverService handovers;
-  private final CollectionChequeHandoverQueryService queries;
+public class CollectionReceiptController {
+  private final CollectionReceiptPreviewService previews;
+  private final CollectionReceiptService receipts;
+  private final CollectionReceiptQueryService queries;
 
   @PostMapping("/preview")
   @PreAuthorize("@auth.can(authentication, 'finance', 'write')")
   @Operation(
-      operationId = "previewFinanceCollectionChequeHandover",
-      summary = "Propose cheque applications and compare maturity without posting or refreshing")
-  public ResponseEntity<ApiResponse<ChequeHandoverDtos.Preview>> preview(
-      @Valid @RequestBody ChequeHandoverDtos.PreviewRequest request, Authentication auth) {
+      operationId = "previewFinanceCollectionReceipt",
+      summary = "Propose a receipt's distribution without posting, locking or refreshing")
+  public ResponseEntity<ApiResponse<CollectionReceiptDtos.Preview>> preview(
+      @Valid @RequestBody CollectionReceiptDtos.PreviewRequest request, Authentication auth) {
     return ResponseEntity.ok(ApiResponse.success(previews.preview(request, actor(auth))));
   }
 
   @PostMapping
   @PreAuthorize("@auth.can(authentication, 'finance', 'write')")
   @Operation(
-      operationId = "saveFinanceCollectionChequeHandover",
-      summary = "Record a numbered cheque handover atomically with replay protection")
+      operationId = "saveFinanceCollectionReceipt",
+      summary =
+          "Record a numbered receipt with its distribution atomically, with replay protection")
   @io.swagger.v3.oas.annotations.responses.ApiResponse(
       responseCode = "400",
-      description = "Invalid handover or cheque row",
+      description = "Invalid receipt or receipt line",
       content =
           @Content(
               mediaType = "application/problem+json",
-              schema = @Schema(implementation = ChequeHandoverDtos.SaveProblem.class)))
+              schema = @Schema(implementation = CollectionReceiptDtos.SaveProblem.class)))
   @io.swagger.v3.oas.annotations.responses.ApiResponse(
       responseCode = "409",
-      description = "Stale instalments, replay conflict or rejected cheque row",
+      description = "Stale instalments, replay conflict or a refused receipt line",
       content =
           @Content(
               mediaType = "application/problem+json",
-              schema = @Schema(implementation = ChequeHandoverDtos.SaveProblem.class)))
-  public ResponseEntity<ApiResponse<CollectionDtos.Result>> save(
-      @Valid @RequestBody ChequeHandoverDtos.SaveRequest request, Authentication auth) {
-    return ResponseEntity.ok(ApiResponse.success(handovers.save(request, actor(auth))));
+              schema = @Schema(implementation = CollectionReceiptDtos.SaveProblem.class)))
+  public ResponseEntity<ApiResponse<CollectionReceiptDtos.Outcome>> save(
+      @Valid @RequestBody CollectionReceiptDtos.SaveRequest request, Authentication auth) {
+    return ResponseEntity.ok(ApiResponse.success(receipts.save(request, actor(auth))));
   }
 
   @PostMapping("/target-refresh")
   @PreAuthorize("@auth.can(authentication, 'finance', 'write')")
   @Operation(
-      operationId = "refreshFinanceCollectionChequeHandoverTargets",
+      operationId = "refreshFinanceCollectionReceiptTargets",
       summary =
-          "Refresh authorised targets from a stale handover without waiting for another command")
+          "Refresh authorised targets from a stale receipt without waiting for another command")
   @io.swagger.v3.oas.annotations.responses.ApiResponse(
       responseCode = "404",
       description = "At least one target is missing or outside write scope")
-  public ResponseEntity<ApiResponse<List<ChequeHandoverDtos.TargetRefresh>>> refreshTargets(
-      @Valid @RequestBody ChequeHandoverDtos.RefreshRequest request, Authentication auth) {
-    return ResponseEntity.ok(ApiResponse.success(handovers.refreshTargets(request, actor(auth))));
+  public ResponseEntity<ApiResponse<List<CollectionReceiptChequeDtos.TargetRefresh>>>
+      refreshTargets(
+          @Valid @RequestBody CollectionReceiptChequeDtos.RefreshRequest request,
+          Authentication auth) {
+    return ResponseEntity.ok(ApiResponse.success(receipts.refreshTargets(request, actor(auth))));
   }
 
   @GetMapping
   @PreAuthorize("@auth.can(authentication, 'finance', 'read')")
   @Operation(
-      operationId = "listFinanceCollectionChequeHandovers",
-      summary = "Find readable cheque handovers, newest first",
-      description = "The optional number filter matches a full handover number, ignoring case.")
-  public ResponseEntity<ApiResponse<Page<ChequeHandoverDtos.HandoverSummary>>> list(
+      operationId = "listFinanceCollectionReceipts",
+      summary = "Find readable receipts, newest first",
+      description =
+          "The number filter matches a whole receipt number, ignoring case; the payment filter"
+              + " finds the receipt one of whose lines recorded that payment.")
+  public ResponseEntity<ApiResponse<Page<CollectionReceiptDtos.Summary>>> list(
       @RequestParam(required = false) UUID partnerId,
       @RequestParam(required = false) String number,
+      @RequestParam(required = false) UUID paymentId,
       @Parameter(
               description = "Zero-based page index",
               schema =
@@ -116,18 +123,18 @@ public class CollectionChequeHandoverController {
       Authentication auth) {
     var paging = PageRequest.of(Math.max(0, page), Math.max(1, size));
     return ResponseEntity.ok(
-        ApiResponse.success(queries.list(actor(auth), partnerId, number, paging)));
+        ApiResponse.success(queries.list(actor(auth), partnerId, number, paymentId, paging)));
   }
 
   @GetMapping("/{id}")
   @PreAuthorize("@auth.can(authentication, 'finance', 'read')")
   @Operation(
-      operationId = "getFinanceCollectionChequeHandover",
-      summary = "Read a handover's visible cheques in receipt order with original receipt totals")
+      operationId = "getFinanceCollectionReceipt",
+      summary = "Read a receipt with its lines in the order entered and their distributions")
   @io.swagger.v3.oas.annotations.responses.ApiResponse(
       responseCode = "404",
-      description = "The handover is absent or none of its cheques are readable")
-  public ResponseEntity<ApiResponse<ChequeHandoverDtos.HandoverDetail>> detail(
+      description = "The receipt is absent or outside the reader's finance scope")
+  public ResponseEntity<ApiResponse<CollectionReceiptDtos.Detail>> detail(
       @PathVariable UUID id, Authentication auth) {
     return ResponseEntity.ok(ApiResponse.success(queries.detail(id, actor(auth))));
   }

@@ -521,7 +521,8 @@ class PaymentReversalIT extends AbstractIntegrationTest {
         date,
         now,
         "NORTHBANK-TRANSFER-42",
-        "Bank credit verified");
+        "Bank credit verified",
+        true);
   }
 
   private long version() {

@@ -35,6 +35,10 @@ class CollectionCustomerViewServiceTest {
   @Mock CollectionChequeRepository cheques;
   @Mock CollectionChequeApplicationRepository applications;
   @Mock CollectionObligationRepository obligations;
+  @Mock CollectionReceiptLineRepository receiptLines;
+  @Mock CollectionReceiptRepository receipts;
+  // Answers no receipt for any cheque: the default empty map.
+  @Mock CollectionReceiptLinks receiptLinks;
   @InjectMocks CollectionCustomerViewService view;
   final UUID tenant = UUID.randomUUID(),
       actor = UUID.randomUUID(),

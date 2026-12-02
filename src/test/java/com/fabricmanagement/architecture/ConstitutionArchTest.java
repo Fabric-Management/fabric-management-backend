@@ -141,6 +141,7 @@ class ConstitutionArchTest {
                 userApp + "UserProfileService"),
             orgApp + "OrganizationContactAssignmentService.ensureOnboardingContact",
             Set.of(
+                bootstrap + "SalesDemoSeeder",
                 orgApp + "CompanyOnboardingProfileService",
                 authApp + "onboarding.AssignContactAndAddressStep"),
             orgApp + "OrganizationAddressAssignmentService.assignAddressForProvisioning",
@@ -224,6 +225,28 @@ class ConstitutionArchTest {
               }
             })
         .check(allClasses);
+  }
+
+  /**
+   * PAYMENT-PLAN-16 S1: the demo seed agrees a payment plan with an approval recorded as demo data.
+   * Only the sales demo seeder may do that; no endpoint and no other class reaches it.
+   */
+  @Test
+  void demoSeedPlanAgreementIsCalledOnlyByTheSalesDemoSeeder() {
+    String agreement = "com.fabricmanagement.sales.salesorder.app.DemoSeedPlanAgreement";
+    String seeder = "com.fabricmanagement.common.infrastructure.bootstrap.SalesDemoSeeder";
+    var violations = new TreeSet<String>();
+    for (JavaClass source : allClasses) {
+      if (source.getName().equals(agreement) || source.getName().equals(seeder)) continue;
+      for (var call : source.getMethodCallsFromSelf()) {
+        if (call.getTargetOwner().getName().equals(agreement)) {
+          violations.add(call.getDescription());
+        }
+      }
+    }
+    assertThat(violations)
+        .as("Only SalesDemoSeeder may agree a payment plan as demo data")
+        .isEmpty();
   }
 
   // ═══════════════════════════════════════════════════════════════════

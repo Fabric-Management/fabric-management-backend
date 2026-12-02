@@ -8,6 +8,7 @@ import com.fabricmanagement.common.infrastructure.events.DomainEventPublisher;
 import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
 import com.fabricmanagement.common.infrastructure.serialization.CanonicalJsonFingerprint;
 import com.fabricmanagement.common.infrastructure.tenant.TenantBusinessCalendarPort;
+import com.fabricmanagement.common.util.Money;
 import com.fabricmanagement.sales.common.exception.OrderDomainException;
 import com.fabricmanagement.sales.salesorder.app.port.PaymentPlanChequeTermsPort;
 import com.fabricmanagement.sales.salesorder.domain.CustomerApproval;
@@ -19,6 +20,8 @@ import com.fabricmanagement.sales.salesorder.domain.OrderVersion;
 import com.fabricmanagement.sales.salesorder.domain.OrderVersionContent;
 import com.fabricmanagement.sales.salesorder.domain.OrderVersionKind;
 import com.fabricmanagement.sales.salesorder.domain.SalesOrder;
+import com.fabricmanagement.sales.salesorder.domain.SalesOrderLine;
+import com.fabricmanagement.sales.salesorder.domain.SalesOrderLineStatus;
 import com.fabricmanagement.sales.salesorder.domain.paymentplan.OrderPaymentPlan;
 import com.fabricmanagement.sales.salesorder.domain.paymentplan.OrderPaymentPlanRevision;
 import com.fabricmanagement.sales.salesorder.domain.paymentplan.OrderPaymentPlanSettlementAck;
@@ -50,6 +53,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -371,7 +375,9 @@ class SalesOrderPaymentPlanServiceTest {
 
   @Test
   void staleOrLegacyFrozenContentCannotAgreeAChangedStructuredPlan() {
-    root.draft(UUID.randomUUID());
+    // The order has a structured plan with a line; the version froze none.
+    var revision = draftWith(List.of());
+    when(store.content(revision)).thenReturn(contentWithOneLine(revision.getId()));
     var content =
         new OrderVersionContent(
             null, "SO-001", null, null, null, null, null, null, null, List.of(), List.of(), 0,
@@ -788,5 +794,250 @@ class SalesOrderPaymentPlanServiceTest {
             .orElseThrow();
     assertThat(submitted.reason()).isNull();
     verifyNoInteractions(settlement);
+  }
+
+  // ── A sent version carries a ready payment plan (COL-D-072, COL-D-085) ─────────────────
+
+  @Test
+  void anOrderWithAnAmountToPayIsNotSentWithoutAPlanAndTheBlockNamesItsCurrencies() {
+    when(store.orderLines(order))
+        .thenReturn(List.of(priced("100", "2.50", "EUR"), priced("10", "4.00", "GBP")));
+    when(store.plan(orderId)).thenReturn(Optional.empty());
+
+    assertThat(service.sendBlock(order))
+        .contains(
+            new SalesOrderPaymentPlanService.SendBlock(
+                SalesOrderPaymentPlanService.PLAN_MISSING, List.of("EUR", "GBP")));
+
+    // A cancelled plan is no plan.
+    root.cancel();
+    when(store.plan(orderId)).thenReturn(Optional.of(root));
+    assertThat(service.sendBlock(order))
+        .contains(
+            new SalesOrderPaymentPlanService.SendBlock(
+                SalesOrderPaymentPlanService.PLAN_MISSING, List.of("EUR", "GBP")));
+  }
+
+  @Test
+  void nothingToPayInAnyCurrencyPassesWithoutAPlanButALineWithoutAPriceNeverDoes() {
+    when(store.plan(orderId)).thenReturn(Optional.empty());
+    when(store.orderLines(order)).thenReturn(List.of(priced("10", "0.00", "GBP")));
+
+    assertThat(service.sendBlock(order)).isEmpty();
+
+    SalesOrderLine unpriced = line("5");
+    unpriced.updatePricing("GBP", null, null, null);
+    when(store.orderLines(order)).thenReturn(List.of(priced("10", "0.00", "GBP"), unpriced));
+
+    assertThat(service.sendBlock(order))
+        .contains(
+            new SalesOrderPaymentPlanService.SendBlock(
+                SalesOrderPaymentPlanService.PLAN_MISSING, List.of("GBP")));
+  }
+
+  @Test
+  void aCurrencyWithNothingToPayIsNeverNamed() {
+    when(store.plan(orderId)).thenReturn(Optional.empty());
+    when(store.orderLines(order))
+        .thenReturn(List.of(priced("10", "0.00", "GBP"), priced("100", "2.50", "EUR")));
+
+    assertThat(service.sendBlock(order))
+        .contains(
+            new SalesOrderPaymentPlanService.SendBlock(
+                SalesOrderPaymentPlanService.PLAN_MISSING, List.of("EUR")));
+  }
+
+  @Test
+  void aPlanThatNoLongerMatchesThePricingBlocksTheSendAsStale() {
+    when(store.orderLines(order)).thenReturn(List.of(priced("100", "2.50", "EUR")));
+    var revision = draftWith(List.of());
+    when(store.stale(order, revision)).thenReturn(true);
+
+    assertThat(service.sendBlock(order))
+        .contains(
+            new SalesOrderPaymentPlanService.SendBlock(
+                SalesOrderPaymentPlanService.PLAN_STALE, List.of("EUR")));
+  }
+
+  @Test
+  void anIncompletePlanNamesOnlyTheCurrenciesItsIssuesName() {
+    when(store.orderLines(order))
+        .thenReturn(List.of(priced("100", "2.50", "EUR"), priced("10", "4.00", "GBP")));
+    draftWith(List.of("EUR:PLAN_REQUIRED", "EUR:AMOUNT_REQUIRED:1"));
+
+    assertThat(service.sendBlock(order))
+        .contains(
+            new SalesOrderPaymentPlanService.SendBlock(
+                SalesOrderPaymentPlanService.PLAN_INCOMPLETE, List.of("EUR")));
+
+    // An issue of the order as a whole names no currency.
+    draftWith(List.of("UNPRICED_LINES"));
+
+    assertThat(service.sendBlock(order))
+        .contains(
+            new SalesOrderPaymentPlanService.SendBlock(
+                SalesOrderPaymentPlanService.PLAN_INCOMPLETE, List.of()));
+  }
+
+  @Test
+  void aReadyPlanLetsTheVersionGoAndIsBoundToIt() {
+    when(store.orderLines(order)).thenReturn(List.of(priced("100", "2.50", "EUR")));
+    var revision = draftWith(List.of());
+    var version =
+        frozenPlan(
+            new PaymentPlanContent(revision.getId(), 1, "a".repeat(64), List.of(), List.of()));
+
+    assertThat(service.sendBlock(order)).isEmpty();
+    service.proposed(order, version);
+
+    assertThat(revision.getState()).isEqualTo(State.PROPOSED);
+    assertThat(revision.getApprovalVersionId()).isEqualTo(version.getId());
+  }
+
+  @Test
+  void aVersionWithoutAPlanIsRefusedByTheCommandUnlessNothingIsToPay() {
+    when(store.plan(orderId)).thenReturn(Optional.empty());
+    when(store.orderLines(order)).thenReturn(List.of(priced("100", "2.50", "EUR")));
+    var version = frozenPlan(null);
+
+    assertThatThrownBy(() -> service.proposed(order, version))
+        .isInstanceOfSatisfying(
+            OrderDomainException.class,
+            refusal -> {
+              assertThat(refusal.getErrorCode()).isEqualTo("PAYMENT_PLAN_MISSING");
+              assertThat(refusal.getHttpStatus()).isEqualTo(409);
+              assertThat(refusal.getDetails()).containsEntry("currencies", List.of("EUR"));
+            });
+
+    // Fully priced at zero: the version goes without a plan, and nothing is written for it.
+    when(store.orderLines(order)).thenReturn(List.of(priced("100", "0.00", "EUR")));
+    assertThatCode(() -> service.proposed(order, version)).doesNotThrowAnyException();
+    verify(plans, never()).save(any());
+    verify(revisions, never()).save(any());
+  }
+
+  @Test
+  void anIncompletePlanIsRefusedByTheCommandWithTheCodeAndCurrenciesOfTheCapability() {
+    when(store.orderLines(order))
+        .thenReturn(List.of(priced("100", "2.50", "EUR"), priced("10", "4.00", "GBP")));
+    var revision = draftWith(List.of("EUR:PLAN_REQUIRED"));
+    var version =
+        frozenPlan(
+            new PaymentPlanContent(
+                revision.getId(), 1, "a".repeat(64), List.of(), List.of("EUR:PLAN_REQUIRED")));
+
+    assertThatThrownBy(() -> service.proposed(order, version))
+        .isInstanceOfSatisfying(
+            OrderDomainException.class,
+            refusal -> {
+              assertThat(refusal.getErrorCode()).isEqualTo("PAYMENT_PLAN_INCOMPLETE");
+              assertThat(refusal.getDetails()).containsEntry("currencies", List.of("EUR"));
+            });
+    assertThat(revision.getState()).isEqualTo(State.DRAFT);
+  }
+
+  @Test
+  void aFirstPlanWithoutLinesIsNoPlanWhenNothingIsToPay() {
+    // Fully priced at GBP 0: sales saved an empty GBP group, which is ready (COL-D-085).
+    when(store.orderLines(order)).thenReturn(List.of(priced("10", "0.00", "GBP")));
+    var revision = draftWith(List.of());
+    var empty =
+        new PaymentPlanContent(
+            revision.getId(),
+            1,
+            "a".repeat(64),
+            List.of(
+                new PaymentPlanContent.CurrencyGroup(
+                    "GBP", new BigDecimal("0.00"), null, List.of(), null)),
+            List.of());
+    when(store.content(revision)).thenReturn(empty);
+
+    // Nothing is frozen, so the customer is never shown an empty plan and finance never gets one.
+    assertThat(service.snapshot(order, true)).isNull();
+    assertThat(service.sendBlock(order)).isEmpty();
+    var version = frozenPlan(null);
+    assertThatCode(() -> service.proposed(order, version)).doesNotThrowAnyException();
+    assertThatCode(() -> service.assertApprovalCurrent(order, version)).doesNotThrowAnyException();
+    assertThat(revision.getState()).isEqualTo(State.DRAFT);
+
+    // Once sales writes a line, a version without the plan no longer fits it.
+    when(store.content(revision)).thenReturn(contentWithOneLine(revision.getId()));
+    assertThatThrownBy(() -> service.assertApprovalCurrent(order, version))
+        .hasMessageContaining("changed after");
+  }
+
+  @Test
+  void anAgreedPlanIsAlwaysFrozenEvenWhenItsAmendmentHasNoLines() {
+    var agreedId = UUID.randomUUID();
+    root.agree(agreedId);
+    var revision = draftWith(List.of());
+    var empty = new PaymentPlanContent(revision.getId(), 2, "a".repeat(64), List.of(), List.of());
+    when(store.content(revision)).thenReturn(empty);
+
+    assertThat(service.snapshot(order, false)).isSameAs(empty);
+  }
+
+  private static PaymentPlanContent contentWithOneLine(UUID revisionId) {
+    return new PaymentPlanContent(
+        revisionId,
+        1,
+        "a".repeat(64),
+        List.of(
+            new PaymentPlanContent.CurrencyGroup(
+                "GBP",
+                new BigDecimal("100.00"),
+                null,
+                List.of(
+                    new PaymentPlanContent.Line(
+                        UUID.randomUUID(),
+                        1,
+                        com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanTypes
+                            .Kind.INSTALMENT,
+                        new BigDecimal("100.00"),
+                        com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanTypes
+                            .Method.BANK_TRANSFER,
+                        com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanTypes
+                            .DateTrigger.EXPLICIT_DATE,
+                        LocalDate.of(2026, 12, 1),
+                        null,
+                        true)),
+                null)),
+        List.of());
+  }
+
+  /** The plan's current draft revision, with the validation issues it was saved with. */
+  private OrderPaymentPlanRevision draftWith(List<String> issues) {
+    var revision =
+        OrderPaymentPlanRevision.create(
+            root.getId(),
+            1,
+            0,
+            "a".repeat(64),
+            UUID.randomUUID(),
+            "b".repeat(64),
+            actor,
+            "Terms",
+            issues);
+    revision.setId(UUID.randomUUID());
+    root.draft(revision.getId());
+    when(store.revision(root, revision.getId())).thenReturn(revision);
+    return revision;
+  }
+
+  private static SalesOrderLine priced(String quantity, String price, String currency) {
+    SalesOrderLine line = line(quantity);
+    line.updateUnitPrice(Money.of(new BigDecimal(price), currency));
+    return line;
+  }
+
+  private static SalesOrderLine line(String quantity) {
+    SalesOrderLine line =
+        SalesOrderLine.builder()
+            .requestedQty(new BigDecimal(quantity))
+            .unit("M")
+            .lineStatus(SalesOrderLineStatus.PENDING)
+            .build();
+    ReflectionTestUtils.setField(line, "isActive", true);
+    return line;
   }
 }

@@ -8,6 +8,7 @@ import com.fabricmanagement.sales.common.exception.OrderDomainException;
 import com.fabricmanagement.sales.salesorder.app.port.PaymentPlanChequeTermsPort;
 import com.fabricmanagement.sales.salesorder.domain.CustomerApproval;
 import com.fabricmanagement.sales.salesorder.domain.CustomerApprovalStatus;
+import com.fabricmanagement.sales.salesorder.domain.OrderCurrencyTotals;
 import com.fabricmanagement.sales.salesorder.domain.OrderFlowStage;
 import com.fabricmanagement.sales.salesorder.domain.OrderStatus;
 import com.fabricmanagement.sales.salesorder.domain.OrderVersion;
@@ -35,6 +36,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -55,6 +57,29 @@ public class SalesOrderPaymentPlanService {
   static final String UNACKNOWLEDGED_REDUCTION =
       "Cash was recorded after this revision was submitted, so it now lowers obligations"
           + " below cash the sender did not acknowledge; submit the revision again";
+
+  /** The order has an amount to pay and no payment plan, or a cancelled one. */
+  public static final String PLAN_MISSING = "PAYMENT_PLAN_MISSING";
+
+  /** The plan no longer matches the order as priced now. */
+  public static final String PLAN_STALE = "PAYMENT_PLAN_STALE";
+
+  /** The plan has a validation issue, a currency without a plan group included. */
+  public static final String PLAN_INCOMPLETE = "PAYMENT_PLAN_INCOMPLETE";
+
+  private static final java.util.regex.Pattern CURRENCY_ISSUE =
+      java.util.regex.Pattern.compile("^([A-Z]{3}):.+");
+
+  /**
+   * Why the payment plan keeps a version from going to the customer, and for which of the order's
+   * currencies: those with an amount to pay and no ready plan. An issue that belongs to the order
+   * as a whole (a line without a price) names no currency, so the list can be empty.
+   */
+  public record SendBlock(String reason, List<String> currencies) {
+    public SendBlock {
+      currencies = List.copyOf(currencies);
+    }
+  }
 
   private final PaymentPlanStore store;
   private final OrderPaymentPlanRepository plans;
@@ -292,14 +317,97 @@ public class SalesOrderPaymentPlanService {
     if (root == null) return null;
     var revision = store.revision(root, root.getCurrentDraftRevisionId());
     if (requireReady) store.assertReady(order, revision);
-    return store.content(revision);
+    var content = store.content(revision);
+    // A first plan without a single line is no plan: there is nothing to freeze or agree. It can
+    // be ready only when nothing is to pay (COL-D-085); finance builds instalments from lines.
+    return root.getActiveAgreedRevisionId() == null && !hasLines(content) ? null : content;
   }
 
-  public void proposed(SalesOrder order, OrderVersion version) {
-    if (version.getContent().paymentPlan() == null) return;
-    var root = store.plan(order.getId()).orElseThrow();
+  private static boolean hasLines(PaymentPlanContent content) {
+    return content.currencyGroups().stream().anyMatch(group -> !group.lines().isEmpty());
+  }
+
+  /**
+   * Whether the order has no plan that a version could carry: none, or a first plan without a
+   * single line ({@link #snapshot}). A cancelled plan is the caller's to judge.
+   */
+  private boolean nothingToFreeze(OrderPaymentPlan root) {
+    return root == null
+        || (root.getActiveAgreedRevisionId() == null
+            && !hasLines(store.content(store.revision(root, root.getCurrentDraftRevisionId()))));
+  }
+
+  /**
+   * The payment-plan condition for asking the customer to approve a version (COL-D-072): every
+   * currency with an amount to pay has a plan that is ready against the order as priced now. Empty
+   * when the condition holds. An order with nothing to pay in any currency passes with no plan at
+   * all; a line without a price never counts as nothing to pay (COL-D-085). The send capability and
+   * the send command both ask here, so they cannot disagree. Nothing is written and no plan is ever
+   * generated for the order.
+   */
+  @Transactional(readOnly = true)
+  public Optional<SendBlock> sendBlock(SalesOrder order) {
+    var totals = OrderCurrencyTotals.of(store.orderLines(order));
+    List<String> toPay = totals.currenciesToPay();
+    var root = store.plan(order.getId()).filter(plan -> !plan.isCancelled()).orElse(null);
+    if (root == null)
+      return toPay.isEmpty() && totals.unpricedLineCount() == 0
+          ? Optional.empty()
+          : Optional.of(new SendBlock(PLAN_MISSING, toPay));
     var revision = store.revision(root, root.getCurrentDraftRevisionId());
-    if (!revision.getId().equals(version.getContent().paymentPlan().revisionId())) throw stale();
+    if (store.stale(order, revision)) return Optional.of(new SendBlock(PLAN_STALE, toPay));
+    if (revision.getValidationIssues().isEmpty()) return Optional.empty();
+    // The backend reads its own issue codes here, so no client has to.
+    var named = new HashSet<String>();
+    for (String issue : revision.getValidationIssues()) {
+      var match = CURRENCY_ISSUE.matcher(issue);
+      if (match.matches()) named.add(match.group(1));
+    }
+    return Optional.of(
+        new SendBlock(PLAN_INCOMPLETE, toPay.stream().filter(named::contains).toList()));
+  }
+
+  /** The refusal of a send for the reason {@link #sendBlock} gave, with its currencies. */
+  public static OrderDomainException refusal(SendBlock block) {
+    String forCurrencies =
+        block.currencies().isEmpty() ? "" : " (" + String.join(", ", block.currencies()) + ")";
+    String message =
+        switch (block.reason()) {
+          case PLAN_MISSING ->
+              "Write the payment plan before the customer is asked to approve" + forCurrencies;
+          case PLAN_STALE ->
+              "The payment plan no longer matches the order; reconcile it before the customer is"
+                  + " asked to approve"
+                  + forCurrencies;
+          default ->
+              "Complete the payment plan before the customer is asked to approve" + forCurrencies;
+        };
+    return OrderDomainException.conflict(block.reason(), message)
+        .withDetail("currencies", block.currencies());
+  }
+
+  /**
+   * Binds the plan frozen in {@code version} to that version. The send condition is enforced here
+   * too, not only where the capability is shown: a version without a plan is accepted only for an
+   * order with nothing to pay in any currency (COL-D-085).
+   */
+  public void proposed(SalesOrder order, OrderVersion version) {
+    sendBlock(order)
+        .ifPresent(
+            block -> {
+              throw refusal(block);
+            });
+    var frozen = version.getContent().paymentPlan();
+    var root = store.plan(order.getId()).filter(plan -> !plan.isCancelled()).orElse(null);
+    if (frozen == null) {
+      // Nothing to pay and no plan to carry: there is nothing to propose. A plan with lines
+      // written since the version was frozen is not it.
+      if (!nothingToFreeze(root)) throw stale();
+      return;
+    }
+    if (root == null) throw stale();
+    var revision = store.revision(root, root.getCurrentDraftRevisionId());
+    if (!revision.getId().equals(frozen.revisionId())) throw stale();
     store.assertReady(order, revision);
     revision.propose(version.getId());
   }
@@ -307,7 +415,7 @@ public class SalesOrderPaymentPlanService {
   public void assertApprovalCurrent(SalesOrder order, OrderVersion version) {
     var frozen = version.getContent().paymentPlan();
     var root = store.plan(order.getId()).orElse(null);
-    if (root == null && frozen == null) return;
+    if (frozen == null && nothingToFreeze(root)) return;
     if (root == null
         || root.isCancelled()
         || frozen == null

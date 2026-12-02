@@ -108,7 +108,8 @@ public class CollectionPostingService {
             request.effectiveDate(),
             request.occurredAt(),
             actor,
-            request.reason());
+            request.reason(),
+            Boolean.TRUE.equals(request.confirmsAgreedCheque()));
     return receipt(
         request.operationId(), actor, hash, row, request.paymentId(), List.of(match.getId()));
   }
@@ -128,6 +129,8 @@ public class CollectionPostingService {
       throw CollectionRuleException.invalid(
           "Receive a cheque as an instrument; only clearing records its payment");
     BigDecimal amount = CollectionAmounts.positive(request.amount(), row.getCurrency());
+    boolean confirmed = Boolean.TRUE.equals(request.confirmsAgreedCheque());
+    requireMethodConfirmation(row, false, confirmed);
     row.requireMatchable(settled(row.getId()), amount);
     requireRoomBesideCheques(row, amount);
     periods.assertPostingAllowed(TenantContext.requireTenantId(), request.effectiveDate());
@@ -152,7 +155,8 @@ public class CollectionPostingService {
             request.effectiveDate(),
             request.occurredAt(),
             actor,
-            request.reason());
+            request.reason(),
+            confirmed);
     return receipt(request.operationId(), actor, hash, row, payment.id(), List.of(match.getId()));
   }
 
@@ -271,6 +275,23 @@ public class CollectionPostingService {
   }
 
   /**
+   * Money other than a cheque counted against an instalment agreed by cheque needs the user's
+   * explicit confirmation (COL-D-079). The instalment keeps its agreed method and the payment its
+   * own; the match records that the difference was confirmed.
+   */
+  static boolean differsFromAgreedCheque(CollectionObligation row, boolean chequeMoney) {
+    return row.getMethod() == CollectionTypes.Method.CHEQUE && !chequeMoney;
+  }
+
+  void requireMethodConfirmation(CollectionObligation row, boolean chequeMoney, boolean confirmed) {
+    if (differsFromAgreedCheque(row, chequeMoney) && !confirmed)
+      throw CollectionRuleException.conflict(
+          "COLLECTION_METHOD_CONFIRMATION_REQUIRED",
+          "This instalment was agreed to be paid by cheque; confirm that this money counts"
+              + " against it instead");
+  }
+
+  /**
    * Cash and cheques cover the same expectation. A cheque received but not yet cleared already
    * covers its part: cash matched over it would turn the clearing into a surplus nobody intended.
    */
@@ -340,7 +361,8 @@ public class CollectionPostingService {
       LocalDate effective,
       Instant occurred,
       UUID actor,
-      String reason) {
+      String reason,
+      boolean confirmsAgreedCheque) {
     BigDecimal exact = CollectionAmounts.positive(amount, row.getCurrency());
     var payment = payment(paymentId);
     requirePayment(payment, row);
@@ -355,6 +377,9 @@ public class CollectionPostingService {
       throw CollectionRuleException.conflict(
           "LEGACY_CHEQUE_UNVERIFIED",
           "A cheque payment requires an explicit instrument clearing, not a legacy payment method");
+    // A clearing, or the rest of a cleared cheque's money, is the agreed cheque itself.
+    boolean chequeMoney = clearingChequeId != null || payment.getMethod() == PaymentMethod.CHEQUE;
+    requireMethodConfirmation(row, chequeMoney, confirmsAgreedCheque);
     if (effective.isBefore(payment.getPaymentDate()))
       throw CollectionRuleException.invalid("A match cannot precede the payment date");
     periods.assertPostingAllowed(TenantContext.requireTenantId(), effective);
@@ -375,7 +400,8 @@ public class CollectionPostingService {
                 effective,
                 occurred,
                 actor,
-                reason));
+                reason,
+                differsFromAgreedCheque(row, chequeMoney)));
     row.financialChange();
     obligations.saveAndFlush(row);
     events.changed(row.getId());

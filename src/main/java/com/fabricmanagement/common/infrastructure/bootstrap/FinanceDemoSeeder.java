@@ -56,6 +56,13 @@ public class FinanceDemoSeeder {
       "Global Fashion Wear Corp."; // created by DemoTransactionSeeder
   static final String CUSTOMER_CALEDONIAN = "Caledonian Outfitters Ltd";
   static final String CUSTOMER_EUROPA = "Europa Mode GmbH";
+
+  /**
+   * A customer that has handed over money and has no order (COL-D-001): the sales demo seeds no
+   * order for it, so its payment waits unallocated in Collections.
+   */
+  static final String CUSTOMER_NORTHBRIDGE = "Northbridge Cloth Ltd";
+
   static final String SUPPLIER_HUMBER = "Humber Cotton Merchants Ltd";
   static final String SUPPLIER_YARN = "Yarn Source Ltd.";
   static final String SUPPLIER_DYE = "Dye & Chem BV";
@@ -111,6 +118,21 @@ public class FinanceDemoSeeder {
     pay(cCaledonian, "INBOUND", "GBP", "8300", today.plusDays(-40), s1.id());
     pay(sHumber, "OUTBOUND", "GBP", "6200", today.plusDays(-38), p1.id());
     pay(sDye, "OUTBOUND", "EUR", "8000", today.plusDays(-5), p3.id());
+
+    // ── Value without an order: GBP 500 in cash, allocated to nothing (PAYMENT-PLAN-16 S1) ──
+    UUID cNorthbridge =
+        ensurePartner(tenantId, CUSTOMER_NORTHBRIDGE, "GB-NBC-DEMO", "GBR", PartnerType.CUSTOMER);
+    paymentService.createPayment(
+        new CreatePaymentRequest(
+            cNorthbridge,
+            "INBOUND",
+            "CASH",
+            new BigDecimal("500.00"),
+            "GBP",
+            today.plusDays(-5),
+            null,
+            "Demo seeded cash received before any order",
+            null));
 
     log.info("Successfully provisioned finance demo data for tenant: {}", tenantId);
   }

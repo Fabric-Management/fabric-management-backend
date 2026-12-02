@@ -88,9 +88,7 @@ class CollectionQueryServiceRefundTest {
             mock(PaymentRepository.class),
             refundLedger,
             source,
-            mock(
-                com.fabricmanagement.finance.collection.infra.repository
-                    .CollectionChequeHandoverRepository.class));
+            mock(CollectionReceiptLinks.class));
     row =
         CollectionObligation.create(
             UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), partner, "GBP");

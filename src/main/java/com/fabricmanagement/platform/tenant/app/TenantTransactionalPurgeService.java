@@ -110,10 +110,12 @@ public class TenantTransactionalPurgeService {
           "finance.collection_refund",
           "finance.collection_payment_match",
           "finance.collection_cheque_application",
+          // A receipt line references its receipt, its payment and its cheque: delete it first.
+          "finance.collection_receipt_line",
+          "finance.collection_receipt",
           // The offer references its cheque and its obligation: delete it before both.
           "finance.collection_cheque_offer",
           "finance.collection_cheque",
-          "finance.collection_cheque_handover",
           "finance.collection_expectation",
           "finance.collection_obligation",
           "finance.collection_reconciliation_health",

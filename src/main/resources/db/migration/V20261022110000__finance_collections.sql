@@ -88,18 +88,6 @@ CREATE TABLE IF NOT EXISTS finance.collection_expectation (
   UNIQUE(tenant_id,id), UNIQUE(tenant_id,obligation_id,revision_id),
   FOREIGN KEY(tenant_id,obligation_id) REFERENCES finance.collection_obligation(tenant_id,id)
 );
--- PAYMENT-PLAN-8: a numbered, immutable record of one physical handover.
-CREATE TABLE IF NOT EXISTS finance.collection_cheque_handover (
-  id uuid PRIMARY KEY, uid varchar(100) UNIQUE,
-  tenant_id uuid NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
-  created_by uuid, updated_by uuid, is_active boolean NOT NULL DEFAULT true,
-  deleted_at timestamptz, version bigint NOT NULL DEFAULT 0,
-  partner_id uuid NOT NULL, handover_number varchar(40) NOT NULL,
-  received_on date NOT NULL, occurred_at timestamptz NOT NULL, actor_id uuid NOT NULL,
-  reason varchar(1000) NOT NULL, evidence varchar(1000) NOT NULL,
-  cheque_count integer NOT NULL CHECK(cheque_count BETWEEN 1 AND 50),
-  UNIQUE(tenant_id,id), UNIQUE(tenant_id,handover_number)
-);
 CREATE TABLE IF NOT EXISTS finance.collection_cheque (
   id uuid PRIMARY KEY, uid varchar(100) UNIQUE,
   tenant_id uuid NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
@@ -112,11 +100,6 @@ CREATE TABLE IF NOT EXISTS finance.collection_cheque (
   evidence_revision bigint NOT NULL DEFAULT 0, cleared_payment_id uuid, last_evidence varchar(1000),
   -- PAYMENT-PLAN-7 R14: who drew the cheque, written when it happens; null = not recorded.
   drawer_kind varchar(10) CHECK(drawer_kind IN ('OWN','ENDORSED')), drawer_name varchar(255), drawer_id uuid,
-  handover_id uuid, handover_ordinal integer,
-  CHECK((handover_id IS NULL) = (handover_ordinal IS NULL)),
-  CHECK(handover_ordinal BETWEEN 1 AND 50),
-  UNIQUE(tenant_id,handover_id,handover_ordinal),
-  FOREIGN KEY(tenant_id,handover_id) REFERENCES finance.collection_cheque_handover(tenant_id,id),
   CHECK((drawer_kind IS NULL AND drawer_name IS NULL AND drawer_id IS NULL)
     OR (drawer_kind IS NOT NULL AND drawer_name IS NOT NULL)),
   CHECK(drawer_kind IS DISTINCT FROM 'ENDORSED' OR drawer_id IS NULL),
@@ -157,6 +140,9 @@ CREATE TABLE IF NOT EXISTS finance.collection_payment_match (
   occurred_at timestamptz NOT NULL, actor_id uuid NOT NULL, reason varchar(1000) NOT NULL,
   reversed_on date, reversed_at timestamptz, reversal_occurred_at timestamptz, reversed_by uuid, reversal_reason varchar(1000),
   payment_invalidated_at timestamptz, invalidation_recorded_at timestamptz,
+  -- PAYMENT-PLAN-16 (COL-D-079): the finance user confirmed counting money against an instalment
+  -- agreed by cheque. The instalment keeps its agreed method and the payment its own.
+  method_difference_confirmed boolean NOT NULL DEFAULT false,
   UNIQUE(tenant_id,id),
   FOREIGN KEY(tenant_id,obligation_id) REFERENCES finance.collection_obligation(tenant_id,id),
   FOREIGN KEY(tenant_id,payment_id) REFERENCES finance.finance_payment(tenant_id,id),
@@ -200,7 +186,7 @@ CREATE TABLE IF NOT EXISTS finance.collection_command_receipt (
   deleted_at timestamptz, version bigint NOT NULL DEFAULT 0,
   operation_id uuid NOT NULL, actor_id uuid NOT NULL, request_hash varchar(64) NOT NULL,
   -- PAYMENT: a customer receipt recorded without an order (PAYMENT-PLAN-9 R1); resource_id is the payment.
-  resource_type varchar(30) NOT NULL CHECK(resource_type IN ('OBLIGATION','CHEQUE','PAYMENT','CHEQUE_HANDOVER')),
+  resource_type varchar(30) NOT NULL CHECK(resource_type IN ('OBLIGATION','CHEQUE','PAYMENT','RECEIPT')),
   resource_id uuid NOT NULL, resource_version bigint NOT NULL CHECK(resource_version>=0),
   payment_id uuid, match_ids jsonb NOT NULL DEFAULT '[]',
   UNIQUE(tenant_id,id), UNIQUE(tenant_id,operation_id),
@@ -215,10 +201,6 @@ CREATE INDEX IF NOT EXISTS idx_collection_match_obligation ON finance.collection
 CREATE INDEX IF NOT EXISTS idx_collection_match_cheque ON finance.collection_payment_match(tenant_id,cheque_id);
 CREATE INDEX IF NOT EXISTS idx_collection_application_obligation ON finance.collection_cheque_application(tenant_id,obligation_id,cheque_id);
 CREATE INDEX IF NOT EXISTS idx_collection_application_cheque ON finance.collection_cheque_application(tenant_id,cheque_id);
-CREATE INDEX IF NOT EXISTS idx_collection_handover_partner_received
-  ON finance.collection_cheque_handover(tenant_id,partner_id,received_on DESC,occurred_at DESC,created_at DESC,id DESC);
-CREATE INDEX IF NOT EXISTS idx_collection_handover_number_lookup
-  ON finance.collection_cheque_handover(tenant_id,upper(handover_number));
 CREATE INDEX IF NOT EXISTS idx_collection_cheque_due ON finance.collection_cheque(tenant_id,state,due_on,id);
 CREATE INDEX IF NOT EXISTS idx_collection_cheque_reference ON finance.collection_cheque(tenant_id,partner_id,currency,instrument_reference);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_collection_cheque_clearing_payment ON finance.collection_cheque(tenant_id,cleared_payment_id) WHERE cleared_payment_id IS NOT NULL;
@@ -260,17 +242,6 @@ DO $$ BEGIN
 EXCEPTION WHEN undefined_object THEN NULL; END $$;
 DO $$ BEGIN
   GRANT SELECT, INSERT, DELETE ON finance.collection_expectation TO fabric_system;
-EXCEPTION WHEN undefined_object THEN NULL; END $$;
-ALTER TABLE finance.collection_cheque_handover ENABLE ROW LEVEL SECURITY;
-ALTER TABLE finance.collection_cheque_handover FORCE ROW LEVEL SECURITY;
-CREATE POLICY rls_tenant_isolation ON finance.collection_cheque_handover
-  USING(tenant_id = current_setting('app.current_tenant', true)::uuid)
-  WITH CHECK(tenant_id = current_setting('app.current_tenant', true)::uuid);
-DO $$ BEGIN
-  GRANT SELECT, INSERT ON finance.collection_cheque_handover TO fabric_app;
-EXCEPTION WHEN undefined_object THEN NULL; END $$;
-DO $$ BEGIN
-  GRANT SELECT, INSERT, DELETE ON finance.collection_cheque_handover TO fabric_system;
 EXCEPTION WHEN undefined_object THEN NULL; END $$;
 ALTER TABLE finance.collection_cheque ENABLE ROW LEVEL SECURITY;
 ALTER TABLE finance.collection_cheque FORCE ROW LEVEL SECURITY;
@@ -339,7 +310,6 @@ BEGIN
     AND current_setting('app.collection_purge_tenant',true)=OLD.tenant_id::text THEN RETURN OLD; END IF;
   RAISE EXCEPTION 'Collection evidence is append-only' USING ERRCODE='23514';
 END $$;
-CREATE TRIGGER immutable_collection_evidence BEFORE UPDATE OR DELETE ON finance.collection_cheque_handover FOR EACH ROW EXECUTE FUNCTION finance.guard_collection_immutable_evidence();
 CREATE TRIGGER immutable_collection_evidence BEFORE UPDATE OR DELETE ON finance.collection_expectation FOR EACH ROW EXECUTE FUNCTION finance.guard_collection_immutable_evidence();
 CREATE TRIGGER immutable_collection_evidence BEFORE UPDATE OR DELETE ON finance.collection_cheque_event FOR EACH ROW EXECUTE FUNCTION finance.guard_collection_immutable_evidence();
 CREATE TRIGGER immutable_collection_evidence BEFORE UPDATE OR DELETE ON finance.collection_command_receipt FOR EACH ROW EXECUTE FUNCTION finance.guard_collection_immutable_evidence();
@@ -362,11 +332,11 @@ BEGIN
   END IF;
   IF ROW(NEW.id,NEW.uid,NEW.tenant_id,NEW.created_at,NEW.created_by,NEW.is_active,NEW.deleted_at,
          NEW.obligation_id,NEW.payment_id,NEW.cheque_id,NEW.amount,NEW.effective_date,
-         NEW.occurred_at,NEW.actor_id,NEW.reason)
+         NEW.occurred_at,NEW.actor_id,NEW.reason,NEW.method_difference_confirmed)
      IS DISTINCT FROM
      ROW(OLD.id,OLD.uid,OLD.tenant_id,OLD.created_at,OLD.created_by,OLD.is_active,OLD.deleted_at,
          OLD.obligation_id,OLD.payment_id,OLD.cheque_id,OLD.amount,OLD.effective_date,
-         OLD.occurred_at,OLD.actor_id,OLD.reason) THEN
+         OLD.occurred_at,OLD.actor_id,OLD.reason,OLD.method_difference_confirmed) THEN
     RAISE EXCEPTION 'A collection match cannot be rewritten; reverse it instead' USING ERRCODE='23514';
   END IF;
   IF OLD.reversed_at IS NOT NULL
@@ -540,4 +510,77 @@ EXCEPTION WHEN undefined_object THEN NULL; END $$;
 CREATE TRIGGER immutable_collection_evidence BEFORE UPDATE OR DELETE ON finance.collection_refund
   FOR EACH ROW EXECUTE FUNCTION finance.guard_collection_immutable_evidence();
 CREATE TRIGGER immutable_collection_evidence BEFORE UPDATE OR DELETE ON finance.collection_refund_event
+  FOR EACH ROW EXECUTE FUNCTION finance.guard_collection_immutable_evidence();
+
+-- PAYMENT-PLAN-16 (COL-D-074, COL-D-082, COL-D-083): everything a customer hands over in one visit is
+-- one numbered receipt. It belongs to the debtor; the payer is recorded beside it. Append-only.
+CREATE TABLE IF NOT EXISTS finance.collection_receipt (
+  id uuid PRIMARY KEY, uid varchar(100) UNIQUE,
+  tenant_id uuid NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
+  created_by uuid, updated_by uuid, is_active boolean NOT NULL DEFAULT true,
+  deleted_at timestamptz, version bigint NOT NULL DEFAULT 0,
+  partner_id uuid NOT NULL,
+  payer_kind varchar(10) NOT NULL CHECK(payer_kind IN ('DEBTOR','PARTNER','NAMED')),
+  payer_partner_id uuid, payer_name varchar(200),
+  receipt_number varchar(40) NOT NULL,
+  received_on date NOT NULL, occurred_at timestamptz NOT NULL, actor_id uuid NOT NULL,
+  reason varchar(1000) NOT NULL, evidence varchar(1000),
+  line_count integer NOT NULL CHECK(line_count BETWEEN 1 AND 50),
+  CHECK((payer_kind='DEBTOR' AND payer_partner_id IS NULL AND payer_name IS NULL)
+     OR (payer_kind='PARTNER' AND payer_partner_id IS NOT NULL AND payer_name IS NULL)
+     OR (payer_kind='NAMED' AND payer_partner_id IS NULL AND length(trim(payer_name))>0)),
+  CHECK(payer_partner_id IS DISTINCT FROM partner_id),
+  UNIQUE(tenant_id,id), UNIQUE(tenant_id,receipt_number)
+);
+-- One line of a receipt: what was received (amount and currency) and exactly one source record, the
+-- payment of a money line or the cheque of a cheque line. A distribution is the payment's match row.
+CREATE TABLE IF NOT EXISTS finance.collection_receipt_line (
+  id uuid PRIMARY KEY, uid varchar(100) UNIQUE,
+  tenant_id uuid NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
+  created_by uuid, updated_by uuid, is_active boolean NOT NULL DEFAULT true,
+  deleted_at timestamptz, version bigint NOT NULL DEFAULT 0,
+  receipt_id uuid NOT NULL, ordinal integer NOT NULL CHECK(ordinal BETWEEN 1 AND 50),
+  method varchar(20) NOT NULL CHECK(method IN ('CASH','BANK_TRANSFER','CHEQUE','CREDIT_CARD','OTHER')),
+  amount numeric(19,4) NOT NULL CHECK(amount>0),
+  currency varchar(3) NOT NULL CHECK(currency ~ '^[A-Z]{3}$'),
+  payment_id uuid, cheque_id uuid,
+  CHECK((payment_id IS NULL) <> (cheque_id IS NULL)),
+  CHECK((method='CHEQUE') = (cheque_id IS NOT NULL)),
+  UNIQUE(tenant_id,id), UNIQUE(tenant_id,receipt_id,ordinal),
+  UNIQUE(tenant_id,payment_id), UNIQUE(tenant_id,cheque_id),
+  FOREIGN KEY(tenant_id,receipt_id) REFERENCES finance.collection_receipt(tenant_id,id),
+  FOREIGN KEY(tenant_id,payment_id) REFERENCES finance.finance_payment(tenant_id,id),
+  FOREIGN KEY(tenant_id,cheque_id) REFERENCES finance.collection_cheque(tenant_id,id)
+);
+CREATE INDEX IF NOT EXISTS idx_collection_receipt_partner_received
+  ON finance.collection_receipt(tenant_id,partner_id,received_on DESC,occurred_at DESC,created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS idx_collection_receipt_received
+  ON finance.collection_receipt(tenant_id,received_on DESC,occurred_at DESC,created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS idx_collection_receipt_number_lookup
+  ON finance.collection_receipt(tenant_id,upper(receipt_number));
+ALTER TABLE finance.collection_receipt ENABLE ROW LEVEL SECURITY;
+ALTER TABLE finance.collection_receipt FORCE ROW LEVEL SECURITY;
+CREATE POLICY rls_tenant_isolation ON finance.collection_receipt
+  USING(tenant_id = current_setting('app.current_tenant', true)::uuid)
+  WITH CHECK(tenant_id = current_setting('app.current_tenant', true)::uuid);
+DO $$ BEGIN
+  GRANT SELECT, INSERT ON finance.collection_receipt TO fabric_app;
+EXCEPTION WHEN undefined_object THEN NULL; END $$;
+DO $$ BEGIN
+  GRANT SELECT, INSERT, DELETE ON finance.collection_receipt TO fabric_system;
+EXCEPTION WHEN undefined_object THEN NULL; END $$;
+ALTER TABLE finance.collection_receipt_line ENABLE ROW LEVEL SECURITY;
+ALTER TABLE finance.collection_receipt_line FORCE ROW LEVEL SECURITY;
+CREATE POLICY rls_tenant_isolation ON finance.collection_receipt_line
+  USING(tenant_id = current_setting('app.current_tenant', true)::uuid)
+  WITH CHECK(tenant_id = current_setting('app.current_tenant', true)::uuid);
+DO $$ BEGIN
+  GRANT SELECT, INSERT ON finance.collection_receipt_line TO fabric_app;
+EXCEPTION WHEN undefined_object THEN NULL; END $$;
+DO $$ BEGIN
+  GRANT SELECT, INSERT, DELETE ON finance.collection_receipt_line TO fabric_system;
+EXCEPTION WHEN undefined_object THEN NULL; END $$;
+CREATE TRIGGER immutable_collection_evidence BEFORE UPDATE OR DELETE ON finance.collection_receipt
+  FOR EACH ROW EXECUTE FUNCTION finance.guard_collection_immutable_evidence();
+CREATE TRIGGER immutable_collection_evidence BEFORE UPDATE OR DELETE ON finance.collection_receipt_line
   FOR EACH ROW EXECUTE FUNCTION finance.guard_collection_immutable_evidence();
