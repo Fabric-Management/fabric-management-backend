@@ -58,9 +58,9 @@ import com.fabricmanagement.sales.salesorder.dto.ConfirmProductionCoverPayload;
 import com.fabricmanagement.sales.salesorder.dto.OrderCoverEvidenceDto;
 import com.fabricmanagement.sales.salesorder.infra.repository.*;
 import com.fabricmanagement.testsupport.AbstractIntegrationTest;
+import com.fabricmanagement.testsupport.AsyncWait;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.*;
@@ -324,7 +324,7 @@ public abstract class OrderCoverIntegrationSupport extends AbstractIntegrationTe
    */
   protected void awaitCaseEventsSettled(UUID caseId) {
     await()
-        .atMost(Duration.ofSeconds(20))
+        .atMost(AsyncWait.LISTENERS)
         .untilAsserted(
             () ->
                 assertThat(
@@ -350,7 +350,7 @@ public abstract class OrderCoverIntegrationSupport extends AbstractIntegrationTe
    */
   protected void awaitDecisionProjectionSettled(java.time.Instant since) {
     await()
-        .atMost(Duration.ofSeconds(20))
+        .atMost(AsyncWait.LISTENERS)
         .untilAsserted(
             () ->
                 assertThat(
@@ -364,7 +364,7 @@ public abstract class OrderCoverIntegrationSupport extends AbstractIntegrationTe
 
   protected Cover awaitCover(UUID orderId) {
     await()
-        .atMost(Duration.ofSeconds(20))
+        .atMost(AsyncWait.LISTENERS)
         .untilAsserted(
             () -> {
               List<UUID> attached =

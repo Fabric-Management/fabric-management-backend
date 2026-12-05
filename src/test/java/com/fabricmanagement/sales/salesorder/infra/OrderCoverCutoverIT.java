@@ -11,8 +11,8 @@ import com.fabricmanagement.production.core.workorder.domain.event.WorkOrderAppr
 import com.fabricmanagement.sales.salesorder.app.ruleengine.SalesOrderRuleEngine;
 import com.fabricmanagement.sales.salesorder.domain.OrderCoverRegime;
 import com.fabricmanagement.sales.salesorder.domain.event.SalesOrderConfirmedEvent;
+import com.fabricmanagement.testsupport.AsyncWait;
 import java.math.BigDecimal;
-import java.time.Duration;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
@@ -346,7 +346,7 @@ class OrderCoverCutoverIT extends OrderCoverIntegrationSupport {
 
   private void awaitLegacyProduction(UUID orderId) {
     await()
-        .atMost(Duration.ofSeconds(20))
+        .atMost(AsyncWait.LISTENERS)
         .untilAsserted(
             () ->
                 assertThat(
@@ -382,7 +382,7 @@ class OrderCoverCutoverIT extends OrderCoverIntegrationSupport {
 
   private void awaitDelivery(DomainEvent event) {
     await()
-        .atMost(Duration.ofSeconds(20))
+        .atMost(AsyncWait.LISTENERS)
         .untilAsserted(
             () -> {
               assertThat(

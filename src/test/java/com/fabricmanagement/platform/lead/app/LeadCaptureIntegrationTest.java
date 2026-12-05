@@ -1,7 +1,6 @@
 package com.fabricmanagement.platform.lead.app;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.when;
@@ -16,8 +15,8 @@ import com.fabricmanagement.platform.lead.domain.Lead;
 import com.fabricmanagement.platform.lead.infra.repository.LeadRepository;
 import com.fabricmanagement.platform.tenant.app.TenantResetService;
 import com.fabricmanagement.testsupport.AbstractIntegrationTest;
+import com.fabricmanagement.testsupport.AsyncWait;
 import com.fabricmanagement.testsupport.PendingSignupFixtures;
-import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -112,7 +111,7 @@ class LeadCaptureIntegrationTest extends AbstractIntegrationTest {
     // Signup seeds the playground and starts asynchronous follow-ups (QC decisions on the seeded
     // lots, order routing, ...). A reset racing them would delete parents while a listener is
     // still writing children; this test is about the lead surviving a reset, so it waits.
-    awaitTenantEventsSettled(tenantId);
+    AsyncWait.awaitTenantEventsSettled(jdbc, tenantId);
 
     tenantResetService.reset(
         new AuthenticatedUserContext(ownerId, "ADMIN", List.of(), null, tenantId));
@@ -221,22 +220,6 @@ class LeadCaptureIntegrationTest extends AbstractIntegrationTest {
                 Long.class,
                 name))
         .isEqualTo(1);
-  }
-
-  /** Every event publication of the tenant has been delivered, and stays so for a moment. */
-  private void awaitTenantEventsSettled(UUID tenantId) {
-    await()
-        .atMost(Duration.ofSeconds(60))
-        .during(Duration.ofMillis(500))
-        .untilAsserted(
-            () ->
-                assertThat(
-                        jdbc.queryForObject(
-                            "SELECT count(*) FROM event_publication"
-                                + " WHERE serialized_event LIKE ? AND completion_date IS NULL",
-                            Integer.class,
-                            "%" + tenantId + "%"))
-                    .isZero());
   }
 
   private void stubEmailRendering() {
