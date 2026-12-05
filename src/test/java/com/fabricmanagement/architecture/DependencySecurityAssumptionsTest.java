@@ -36,6 +36,8 @@ class DependencySecurityAssumptionsTest {
       new ClassFileImporter()
           .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
           .importPackages("com.fabricmanagement");
+  private static final String REVIEWED_SWAGGER_UI_BUNDLE =
+      "META-INF/resources/webjars/swagger-ui/5.36.0/swagger-ui-bundle.js";
 
   @Test
   void webFluxMustRemainOffTheClasspath() {
@@ -263,6 +265,34 @@ class DependencySecurityAssumptionsTest {
             + " assessment");
   }
 
+  @Test
+  void swaggerUiMustRemainDisabledByDefaultAndInProduction() throws IOException {
+    List<YamlProperty> switches =
+        loadApplicationYamlProperties().stream()
+            .filter(property -> property.name().equals("springdoc.swagger-ui.enabled"))
+            .toList();
+
+    assertThat(valuesIn(switches, "application.yml"))
+        .as(
+            "CVE-2026-144292/CVE-2026-140391: Swagger UI must stay off in the base profile while"
+                + " the DOMPurify 3.4.17 suppression is active")
+        .containsOnly("false");
+    assertThat(valuesIn(switches, "application-prod.yml"))
+        .as(
+            "CVE-2026-144292/CVE-2026-140391: Swagger UI must stay off in the prod profile while"
+                + " the DOMPurify 3.4.17 suppression is active")
+        .containsOnly("false");
+  }
+
+  @Test
+  void swaggerUiWebjarMustRemainTheReviewedVersion() {
+    assertThat(getClass().getClassLoader().getResource(REVIEWED_SWAGGER_UI_BUNDLE))
+        .as(
+            "CVE-2026-144292/CVE-2026-140391: a new swagger-ui webjar needs a new DOMPurify"
+                + " call-site review and a new suppression decision")
+        .isNotNull();
+  }
+
   private static void assertNoProductionDependency(String className, String reason) {
     ArchRule rule =
         noClasses()
@@ -329,6 +359,13 @@ class DependencySecurityAssumptionsTest {
     return Arrays.stream(String.valueOf(value).split(","))
         .map(String::trim)
         .filter(token -> !token.isEmpty());
+  }
+
+  private static List<String> valuesIn(List<YamlProperty> properties, String fileName) {
+    return properties.stream()
+        .filter(property -> property.file().getFileName().toString().equals(fileName))
+        .map(property -> String.valueOf(property.value()))
+        .toList();
   }
 
   private record YamlProperty(Path file, String name, Object value) {}

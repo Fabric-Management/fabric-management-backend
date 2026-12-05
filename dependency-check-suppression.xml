@@ -204,4 +204,27 @@
         <cve>CVE-2026-59273</cve>
     </suppress>
 
+    <suppress>
+        <notes>DOMPurify 3.4.17, bundled in the org.webjars:swagger-ui 5.36.0 webjar, is affected by
+        CVE-2026-140391 (SAFE_FOR_TEMPLATES bypass, fixed in DOMPurify 3.4.18) and CVE-2026-144292
+        (SAFE_FOR_TEMPLATES bypass, fixed in DOMPurify 3.5.0). Both need the sanitizer to run with
+        SAFE_FOR_TEMPLATES enabled and the sanitized output to be re-parsed or compiled by a
+        template engine such as Vue or AngularJS. Swagger UI 5.36.0 does neither: its only
+        DOMPurify.sanitize call (the markdown renderer) passes ADD_ATTR, FORBID_TAGS (style, form),
+        ALLOW_DATA_ATTR and FORBID_ATTR, never SAFE_FOR_TEMPLATES; its only hook
+        (beforeSanitizeElements) sets rel and removes nothing; and the bundle is React, with no Vue
+        or AngularJS. The NVD data Dependency-Check uses scores CVE-2026-144292 at 10.0, while the
+        CVE record itself rates it lower (about 7.6) and CVE-2026-140391 at 5.1. No upgrade exists
+        yet: 5.36.0 (2026-11-23) is the newest swagger-ui release and still bundles 3.4.17. Swagger
+        UI is switched off in the base and prod profiles (springdoc.swagger-ui.enabled=false) and
+        on only in application-docker.yml. DependencySecurityAssumptionsTest guards the
+        disabled-by-default configuration and the reviewed webjar version. Added 2026-12-05 when
+        the PR scan reported it; undated until go-live by Fatih's decision of 2026-12-02. Remove
+        this rule once a swagger-ui webjar that bundles DOMPurify 3.5.0 or later is released and
+        pom.xml consumes it.</notes>
+        <packageUrl regex="true">^pkg:javascript/DOMPurify@3\.4\.17$</packageUrl>
+        <cve>CVE-2026-140391</cve>
+        <cve>CVE-2026-144292</cve>
+    </suppress>
+
 </suppressions>
