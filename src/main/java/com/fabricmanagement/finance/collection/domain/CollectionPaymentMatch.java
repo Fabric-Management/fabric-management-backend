@@ -40,6 +40,10 @@ public class CollectionPaymentMatch extends BaseEntity {
   @Column(nullable = false, updatable = false, length = 1000)
   private String reason;
 
+  /** Money counted against an instalment agreed by cheque, confirmed by the user (COL-D-079). */
+  @Column(nullable = false, updatable = false)
+  private boolean methodDifferenceConfirmed;
+
   private Instant paymentInvalidatedAt;
   private Instant invalidationRecordedAt;
   private LocalDate reversedOn;
@@ -64,6 +68,19 @@ public class CollectionPaymentMatch extends BaseEntity {
       Instant occurred,
       UUID actor,
       String reason) {
+    return create(obligation, payment, cheque, amount, effective, occurred, actor, reason, false);
+  }
+
+  public static CollectionPaymentMatch create(
+      UUID obligation,
+      UUID payment,
+      UUID cheque,
+      BigDecimal amount,
+      LocalDate effective,
+      Instant occurred,
+      UUID actor,
+      String reason,
+      boolean methodDifferenceConfirmed) {
     var value = new CollectionPaymentMatch();
     value.obligationId = obligation;
     value.paymentId = payment;
@@ -73,6 +90,7 @@ public class CollectionPaymentMatch extends BaseEntity {
     value.occurredAt = occurred;
     value.actorId = actor;
     value.reason = reason;
+    value.methodDifferenceConfirmed = methodDifferenceConfirmed;
     return value;
   }
 

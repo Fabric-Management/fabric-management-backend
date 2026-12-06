@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fabricmanagement.common.infrastructure.security.PermissionKey;
 import com.fabricmanagement.testsupport.AbstractIntegrationTest;
+import com.fabricmanagement.testsupport.OpenApiYaml;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import java.io.File;
@@ -24,6 +25,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
 public class OpenApiExportIT extends AbstractIntegrationTest {
+
+  private static final YAMLMapper YAML = OpenApiYaml.mapper();
 
   private static final String SCHEMA_REF_PREFIX = "#/components/schemas/";
 
@@ -107,20 +110,25 @@ public class OpenApiExportIT extends AbstractIntegrationTest {
           // partner and no link yet.
           new NullableReference("QuickCreatePartnerLinkResponse", "partner", "TradingPartnerDto"),
           new NullableReference("QuickCreatePartnerLinkResponse", "link", "PartnerLinkDto"),
+          // PAYMENT-PLAN-16 S3: the cheque lines of a receipt.
           new NullableReference(
-              "FinanceCollectionChequeHandoverPreviewDto",
+              "FinanceCollectionReceiptPreviewDto",
+              "cheques",
+              "FinanceCollectionReceiptChequePreviewDto"),
+          new NullableReference(
+              "FinanceCollectionReceiptChequePreviewDto",
               "notice",
-              "FinanceCollectionChequeHandoverPreviewNotice"),
+              "FinanceCollectionReceiptChequePreviewNotice"),
           new NullableReference(
-              "FinanceCollectionChequeHandoverPreviewApplicationDto",
+              "FinanceCollectionReceiptChequeApplicationDto",
               "target",
-              "FinanceCollectionChequeHandoverTargetDto"),
+              "FinanceCollectionReceiptChequeTargetDto"),
           new NullableReference(
-              "FinanceCollectionChequeHandoverPreviewRowInput",
+              "FinanceCollectionReceiptPreviewLine",
               "drawerKind",
               "FinanceCollectionChequeDrawerKind"),
           new NullableReference(
-              "FinanceCollectionChequeHandoverChequeDto",
+              "FinanceCollectionReceiptDetailLineDto",
               "drawerKind",
               "FinanceCollectionChequeDrawerKind"));
 
@@ -190,7 +198,7 @@ public class OpenApiExportIT extends AbstractIntegrationTest {
     assertThat(generatedSpec).doesNotContainPattern("(?m)^    [A-Za-z][A-Za-z0-9]*_1:$");
 
     Map<String, Object> generatedDocument =
-        new YAMLMapper().readValue(generatedSpec, new TypeReference<Map<String, Object>>() {});
+        YAML.readValue(generatedSpec, new TypeReference<Map<String, Object>>() {});
     assertValidationContracts(generatedDocument);
     assertPermissionCatalogueContract(generatedDocument);
     assertOnboardingCompanyAuthorityContract(generatedDocument);
@@ -205,12 +213,12 @@ public class OpenApiExportIT extends AbstractIntegrationTest {
     assertDiscriminatedUnionsAreClosed(generatedDocument);
     assertPagedResponsesAreComplete(generatedDocument);
     assertCollectionReportNullsAreRequired(generatedDocument);
-    assertChequeHandoverContract(generatedDocument);
+    assertReceiptChequeContract(generatedDocument);
     assertFiberTestCatalogueContract(generatedDocument);
 
     // Red probe uses a separate copy: the actual export must never contain the mutated value.
     Map<String, Object> corruptedDocument =
-        new YAMLMapper().readValue(generatedSpec, new TypeReference<Map<String, Object>>() {});
+        YAML.readValue(generatedSpec, new TypeReference<Map<String, Object>>() {});
     mapAt(corruptedDocument, "components", "schemas", "PermissionKey")
         .put("enum", List.of("sales:teleport"));
     assertThatThrownBy(() -> assertPermissionCatalogueContract(corruptedDocument))
@@ -409,16 +417,32 @@ public class OpenApiExportIT extends AbstractIntegrationTest {
         .isTrue();
   }
 
-  private void assertChequeHandoverContract(Map<String, Object> document) {
+  /**
+   * PAYMENT-PLAN-16 S3: a handover is the cheque lines of a receipt (COL-D-074). No handover path,
+   * schema or resource type remains; cheques lead back to their receipt.
+   */
+  private void assertReceiptChequeContract(Map<String, Object> document) {
     String base = "/api/v1/finance/collections";
-    String handovers = base + "/cheque-handovers";
-    var list = mapAt(document, "paths", handovers, "get");
-    assertThat(list).containsEntry("operationId", "listFinanceCollectionChequeHandovers");
+    String receipts = base + "/receipts";
+    assertThat(mapAt(document, "paths").keySet())
+        .noneMatch(path -> path.toString().startsWith(base + "/cheque-handovers"));
+    assertThat(mapAt(document, "components", "schemas").keySet())
+        .noneMatch(name -> name.toString().startsWith("FinanceCollectionChequeHandover"));
+    assertThat(mapAt(document, "paths", receipts, "post"))
+        .containsEntry("operationId", "saveFinanceCollectionReceipt");
+    assertThat(mapAt(document, "paths", receipts + "/preview", "post"))
+        .containsEntry("operationId", "previewFinanceCollectionReceipt");
+    assertThat(mapAt(document, "paths", receipts + "/target-refresh", "post"))
+        .containsEntry("operationId", "refreshFinanceCollectionReceiptTargets");
+    assertThat(mapAt(document, "paths", receipts + "/{id}", "get"))
+        .containsEntry("operationId", "getFinanceCollectionReceipt");
+    var list = mapAt(document, "paths", receipts, "get");
+    assertThat(list).containsEntry("operationId", "listFinanceCollectionReceipts");
     @SuppressWarnings("unchecked")
     var parameters = (List<Map<String, Object>>) list.get("parameters");
     assertThat(parameters)
         .extracting(parameter -> parameter.get("name"))
-        .containsExactlyInAnyOrder("partnerId", "number", "page", "size");
+        .containsExactlyInAnyOrder("partnerId", "number", "paymentId", "page", "size");
     for (String name : List.of("page", "size")) {
       var query =
           parameters.stream()
@@ -428,15 +452,11 @@ public class OpenApiExportIT extends AbstractIntegrationTest {
       assertThat(query).containsEntry("in", "query").doesNotContainEntry("required", true);
       assertThat(mapAt(query, "schema")).containsEntry("type", "integer");
     }
-    assertThat(mapAt(document, "paths", handovers, "post"))
-        .containsEntry("operationId", "saveFinanceCollectionChequeHandover");
-    assertThat(mapAt(document, "paths", handovers + "/preview", "post"))
-        .containsEntry("operationId", "previewFinanceCollectionChequeHandover");
-    assertThat(mapAt(document, "paths", handovers + "/target-refresh", "post"))
-        .containsEntry("operationId", "refreshFinanceCollectionChequeHandoverTargets");
-    assertThat(mapAt(document, "paths", handovers + "/{id}", "get"))
-        .containsEntry("operationId", "getFinanceCollectionChequeHandover");
-    // Both callers migrate together after PP-13. The additive contract keeps the old POST.
+    for (String property : List.of("dueOn", "drawerKind", "drawerId", "drawerName"))
+      assertThat(schemaProperty(document, "FinanceCollectionReceiptSaveLine", property))
+          .as("cheque line field %s", property)
+          .isNotNull();
+    // The single cheque entry stays until PAYMENT-PLAN-16 S4.
     assertThat(mapAt(document, "paths", base + "/cheques", "post"))
         .containsEntry("operationId", "receiveFinanceCollectionCheque");
     assertThat(
@@ -445,12 +465,15 @@ public class OpenApiExportIT extends AbstractIntegrationTest {
             List.class,
             resourceTypes ->
                 assertThat(resourceTypes)
-                    .contains("OBLIGATION", "CHEQUE", "PAYMENT", "CHEQUE_HANDOVER"));
+                    .contains("OBLIGATION", "CHEQUE", "PAYMENT", "RECEIPT")
+                    .doesNotContain("CHEQUE_HANDOVER"));
     for (String schema : List.of("FinanceCollectionChequeDto", "FinanceCollectionHeldChequeDto")) {
-      assertThat(schemaProperty(document, schema, "handoverId").get("type"))
+      assertThat(schemaProperty(document, schema, "receiptId").get("type"))
           .isEqualTo(List.of("string", "null"));
-      assertThat(schemaProperty(document, schema, "handoverNumber").get("type"))
+      assertThat(schemaProperty(document, schema, "receiptNumber").get("type"))
           .isEqualTo(List.of("string", "null"));
+      assertThat(mapAt(document, "components", "schemas", schema, "properties"))
+          .doesNotContainKeys("handoverId", "handoverNumber");
     }
   }
 
@@ -514,7 +537,7 @@ public class OpenApiExportIT extends AbstractIntegrationTest {
   /** The union guard rejects a member that composes its root again (the original defect). */
   private void assertDiscriminatedUnionRedProbe(String generatedSpec) throws Exception {
     Map<String, Object> corrupted =
-        new YAMLMapper().readValue(generatedSpec, new TypeReference<Map<String, Object>>() {});
+        YAML.readValue(generatedSpec, new TypeReference<Map<String, Object>>() {});
     Map<String, Object> review = mapAt(corrupted, "components", "schemas", "OnboardingReviewStep");
     review.put("allOf", List.of(Map.of("$ref", SCHEMA_REF_PREFIX + "OnboardingStepPayload")));
     assertThatThrownBy(() -> assertDiscriminatedUnionsAreClosed(corrupted))
@@ -1294,7 +1317,7 @@ public class OpenApiExportIT extends AbstractIntegrationTest {
   }
 
   private static Map<String, Object> parse(String spec) throws Exception {
-    return new YAMLMapper().readValue(spec, new TypeReference<Map<String, Object>>() {});
+    return YAML.readValue(spec, new TypeReference<Map<String, Object>>() {});
   }
 
   private Map<String, Object> schemaProperty(

@@ -2,6 +2,7 @@ package com.fabricmanagement.product.yarn.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.fabricmanagement.testsupport.OpenApiYaml;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,6 +16,8 @@ import org.junit.jupiter.api.Test;
 import org.yaml.snakeyaml.Yaml;
 
 class YarnArticleApiOpenApiTest {
+
+  private static final Yaml YAML = OpenApiYaml.snakeYaml();
 
   private static final String BASE_PATH = "/api/v1/production/yarns";
   private static final Set<String> FORBIDDEN_REQUEST_FIELDS =
@@ -33,7 +36,7 @@ class YarnArticleApiOpenApiTest {
   @Test
   @SuppressWarnings("unchecked")
   void generatedYarnRequestSchemasContainNoDerivedOrSnapshotFields() throws IOException {
-    Map<String, Object> document = new Yaml().load(Files.readString(Path.of("api/openapi.yaml")));
+    Map<String, Object> document = YAML.load(Files.readString(Path.of("api/openapi.yaml")));
     Map<String, Object> paths = (Map<String, Object>) document.get("paths");
     Map<String, Object> components = (Map<String, Object>) document.get("components");
     Map<String, Object> schemas = (Map<String, Object>) components.get("schemas");
@@ -74,7 +77,7 @@ class YarnArticleApiOpenApiTest {
   @Test
   @SuppressWarnings("unchecked")
   void reconciliationAndReadinessSchemasAreTypedRequiredAndAdditive() throws IOException {
-    Map<String, Object> document = new Yaml().load(Files.readString(Path.of("api/openapi.yaml")));
+    Map<String, Object> document = YAML.load(Files.readString(Path.of("api/openapi.yaml")));
     Map<String, Object> paths = (Map<String, Object>) document.get("paths");
     Map<String, Object> schemas =
         (Map<String, Object>) ((Map<String, Object>) document.get("components")).get("schemas");

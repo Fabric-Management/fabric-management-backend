@@ -12,6 +12,7 @@ import com.fabricmanagement.common.infrastructure.security.AuthenticatedUserCont
 import com.fabricmanagement.platform.communication.app.EmailTemplateRenderer;
 import com.fabricmanagement.platform.communication.app.NotificationService;
 import com.fabricmanagement.testsupport.AbstractIntegrationTest;
+import com.fabricmanagement.testsupport.AsyncWait;
 import com.fabricmanagement.testsupport.PendingSignupFixtures;
 import java.sql.Timestamp;
 import java.util.List;
@@ -93,6 +94,11 @@ class TenantResetServiceIntegrationTest extends AbstractIntegrationTest {
     jdbc.update(
         "UPDATE common_user.common_user SET first_name = 'MutatedSeed' WHERE id = ?",
         mutatedSeedUserId);
+
+    // Signup seeds the demo and starts asynchronous follow-ups (collection follow-up tasks on the
+    // board, QC decisions, ...). A reset racing them deletes a parent while a listener is still
+    // writing its children; this test is about what a reset keeps, so it waits for them first.
+    AsyncWait.awaitTenantEventsSettled(jdbc, tenantId);
 
     tenantResetService.reset(
         new AuthenticatedUserContext(ownerId, "ADMIN", List.of(), null, tenantId));

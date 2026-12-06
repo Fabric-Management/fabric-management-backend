@@ -13,22 +13,22 @@ class OrderCurrencyTotalsTest {
   @Test
   void eachAgreedCurrencyIsTotalledOnItsOwnLargestGrandTotalFirst() {
     SalesOrderLine euro = priced("100", "2.00", "EUR");
-    SalesOrderLine lira = priced("1000", "40.00", "TRY");
-    lira.updatePricing(
-        "TRY", new BigDecimal("40.00"), new BigDecimal("1000"), new BigDecimal("7800"));
+    SalesOrderLine sterling = priced("1000", "40.00", "GBP");
+    sterling.updatePricing(
+        "GBP", new BigDecimal("40.00"), new BigDecimal("1000"), new BigDecimal("7800"));
     SalesOrderLine dollar = priced("300", "3.50", "USD");
 
-    OrderCurrencyTotals totals = OrderCurrencyTotals.of(List.of(euro, lira, dollar));
+    OrderCurrencyTotals totals = OrderCurrencyTotals.of(List.of(euro, sterling, dollar));
 
     assertThat(totals.totals())
         .extracting(OrderCurrencyTotal::currency)
-        .containsExactly("TRY", "USD", "EUR");
-    OrderCurrencyTotal tryTotal = totals.totals().getFirst();
-    assertThat(tryTotal.subtotal()).isEqualByComparingTo("40000");
-    assertThat(tryTotal.discount()).isEqualByComparingTo("1000");
-    assertThat(tryTotal.tax()).isEqualByComparingTo("7800");
-    assertThat(tryTotal.net()).isEqualByComparingTo("39000");
-    assertThat(tryTotal.grandTotal()).isEqualByComparingTo("46800");
+        .containsExactly("GBP", "USD", "EUR");
+    OrderCurrencyTotal largest = totals.totals().getFirst();
+    assertThat(largest.subtotal()).isEqualByComparingTo("40000");
+    assertThat(largest.discount()).isEqualByComparingTo("1000");
+    assertThat(largest.tax()).isEqualByComparingTo("7800");
+    assertThat(largest.net()).isEqualByComparingTo("39000");
+    assertThat(largest.grandTotal()).isEqualByComparingTo("46800");
     assertThat(totals.totals().get(1).grandTotal()).isEqualByComparingTo("1050");
     assertThat(totals.unpricedLineCount()).isZero();
   }
@@ -89,6 +89,22 @@ class OrderCurrencyTotalsTest {
     assertThat(totals.totals())
         .singleElement()
         .satisfies(total -> assertThat(total.subtotal()).isEqualByComparingTo("10"));
+  }
+
+  @Test
+  void onlyCurrenciesWithAnAmountToPayNeedAPlanUnlessALineHasNoPrice() {
+    SalesOrderLine free = priced("10", "0.00", "GBP");
+    SalesOrderLine euro = priced("100", "2.50", "EUR");
+
+    assertThat(OrderCurrencyTotals.of(List.of(free, euro)).currenciesToPay())
+        .containsExactly("EUR");
+    assertThat(OrderCurrencyTotals.of(List.of(free)).currenciesToPay()).isEmpty();
+
+    // A line without a price is not a zero price: every currency counts again (COL-D-085).
+    SalesOrderLine unpriced = line("50");
+    unpriced.updatePricing("EUR", null, null, null);
+    assertThat(OrderCurrencyTotals.of(List.of(free, euro, unpriced)).currenciesToPay())
+        .containsExactly("EUR", "GBP");
   }
 
   private static SalesOrderLine priced(String quantity, String price, String currency) {

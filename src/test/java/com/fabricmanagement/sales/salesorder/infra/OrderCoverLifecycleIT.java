@@ -8,9 +8,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fabricmanagement.flowboard.task.app.DomainTaskAction;
 import com.fabricmanagement.flowboard.task.domain.TaskStatus;
 import com.fabricmanagement.flowboard.task.infra.repository.TaskRepository;
+import com.fabricmanagement.testsupport.AsyncWait;
 import java.sql.Connection;
 import java.sql.DriverManager;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -131,7 +131,7 @@ class OrderCoverLifecycleIT extends OrderCoverIntegrationSupport {
     var before = receiptRows();
     sales.cancelOrder(cover.orderId(), actor.getId());
     await()
-        .atMost(Duration.ofSeconds(20))
+        .atMost(AsyncWait.LISTENERS)
         .untilAsserted(
             () -> {
               assertThat(

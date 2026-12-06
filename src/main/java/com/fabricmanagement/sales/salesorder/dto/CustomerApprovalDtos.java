@@ -33,10 +33,28 @@ public final class CustomerApprovalDtos {
   public record Capability(
       @Schema(requiredMode = Schema.RequiredMode.REQUIRED) Action action,
       @Schema(requiredMode = Schema.RequiredMode.REQUIRED) boolean allowed,
-      String reason) {
+      String reason,
+      @Schema(
+              requiredMode = Schema.RequiredMode.REQUIRED,
+              description =
+                  "With the reason PAYMENT_PLAN_MISSING, PAYMENT_PLAN_STALE or"
+                      + " PAYMENT_PLAN_INCOMPLETE: the order currencies that have an amount to pay"
+                      + " and no ready payment plan. It can be empty when the reason belongs to"
+                      + " the order as a whole, such as a line without a price. Empty with every"
+                      + " other reason.",
+              example = "[\"EUR\"]")
+          List<String> currencies) {
+
+    public Capability {
+      currencies = currencies == null ? List.of() : List.copyOf(currencies);
+    }
 
     public static Capability of(Action action, String reason) {
-      return new Capability(action, reason == null, reason);
+      return of(action, reason, List.of());
+    }
+
+    public static Capability of(Action action, String reason, List<String> currencies) {
+      return new Capability(action, reason == null, reason, currencies);
     }
   }
 

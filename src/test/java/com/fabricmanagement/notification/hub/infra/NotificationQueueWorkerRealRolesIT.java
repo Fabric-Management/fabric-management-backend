@@ -57,11 +57,13 @@ class NotificationQueueWorkerRealRolesIT extends AbstractFabricAppIntegrationTes
                 'notification.approval_pending.title', 'notification.approval_pending.body', 'HIGH')
         """,
         tenant);
+    // The worker takes the oldest pending rows first, a batch at a time, across every tenant. Rows
+    // other tests left pending must not push this one out of the batch, so it is the oldest.
     systemJdbc.update(
         """
         INSERT INTO notification.notification_queue
-          (id, tenant_id, recipient_id, event_type, channel, importance)
-        VALUES (?, ?, ?, 'APPROVAL_PENDING', 'IN_APP', 'HIGH')
+          (id, tenant_id, recipient_id, event_type, channel, importance, created_at)
+        VALUES (?, ?, ?, 'APPROVAL_PENDING', 'IN_APP', 'HIGH', TIMESTAMPTZ '2000-01-01 00:00:00Z')
         """,
         queueId,
         tenant,

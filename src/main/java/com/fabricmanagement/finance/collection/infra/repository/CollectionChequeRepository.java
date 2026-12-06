@@ -11,6 +11,8 @@ import org.springframework.data.jpa.repository.Query;
 public interface CollectionChequeRepository extends JpaRepository<CollectionCheque, UUID> {
   Optional<CollectionCheque> findByTenantIdAndId(UUID tenant, UUID id);
 
+  List<CollectionCheque> findByTenantIdAndIdIn(UUID tenant, java.util.Collection<UUID> ids);
+
   boolean existsByTenantIdAndClearedPaymentId(UUID tenant, UUID payment);
 
   /** PAYMENT-PLAN-9 R4: the cleared cheques whose clearing produced these payments. */

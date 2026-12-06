@@ -42,7 +42,7 @@ public class CollectionQueryService {
   private final PaymentRepository payments;
   private final CollectionRefundLedger refundLedger;
   private final CollectionSourcePort source;
-  private final CollectionChequeHandoverRepository handovers;
+  private final CollectionReceiptLinks receiptLinks;
 
   @Transactional(readOnly = true)
   public Page<CollectionDtos.Obligation> list(
@@ -339,13 +339,10 @@ public class CollectionQueryService {
               null,
               false));
     }
-    String handoverNumber =
-        cheque.getHandoverId() == null
-            ? null
-            : handovers
-                .findByTenantIdAndId(tenant, cheque.getHandoverId())
-                .map(CollectionChequeHandover::getHandoverNumber)
-                .orElse(null);
+    var receipt =
+        receiptLinks
+            .ofCheques(tenant, List.of(cheque.getId()), access.reach(actor, "read"))
+            .get(cheque.getId());
     return new CollectionDtos.Cheque(
         id,
         cheque.getVersion(),
@@ -376,8 +373,8 @@ public class CollectionQueryService {
             .toList(),
         caps,
         warnings,
-        cheque.getHandoverId(),
-        handoverNumber);
+        receipt == null ? null : receipt.receiptId(),
+        receipt == null ? null : receipt.receiptNumber());
   }
 
   @Transactional(readOnly = true)
@@ -589,6 +586,7 @@ public class CollectionQueryService {
         money(owedBack, row),
         row.getKind(),
         row.getMethod(),
+        CollectionPostingService.differsFromAgreedCheque(row, false),
         row.getExpectedDate(),
         row.getChequePaymentDate(),
         row.isAwaitsConfirmationDate(),

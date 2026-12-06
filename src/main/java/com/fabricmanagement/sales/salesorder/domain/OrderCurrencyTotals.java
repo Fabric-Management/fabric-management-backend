@@ -1,5 +1,6 @@
 package com.fabricmanagement.sales.salesorder.domain;
 
+import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanGenerator;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Collection;
@@ -64,6 +65,17 @@ public record OrderCurrencyTotals(List<OrderCurrencyTotal> totals, int unpricedL
                     .thenComparing(OrderCurrencyTotal::currency))
             .toList();
     return new OrderCurrencyTotals(totals, unpriced);
+  }
+
+  /**
+   * The order currencies with an amount to pay, in the order of {@link #totals()}: the ones whose
+   * payment plan is required (COL-D-085). While any line has no price, every currency counts.
+   */
+  public List<String> currenciesToPay() {
+    return totals.stream()
+        .filter(total -> PaymentPlanGenerator.owes(total.grandTotal(), unpricedLineCount > 0))
+        .map(OrderCurrencyTotal::currency)
+        .toList();
   }
 
   private static BigDecimal minorUnits(String currency, BigDecimal amount) {

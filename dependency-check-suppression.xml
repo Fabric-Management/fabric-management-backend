@@ -1,17 +1,17 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
 
-    <suppress until="2026-12-01Z">
+    <suppress>
         <notes>GHSA-cqj8-47ch-rvvq (CVE-2020-29582) affects Kotlin through 1.4.20, fixed in
         1.4.21. kotlin-stdlib-common 1.9.10 arrives transitively through OkHttp -> Okio and is
         outside the affected range; the match comes from the broad NVD JetBrains Kotlin CPE.
         The version is pinned on purpose: this rule must stop matching the moment the artifact
-        moves, so the assessment is redone rather than inherited.</notes>
+        moves, so the assessment is redone rather than inherited. Re-assessed 2026-12-02 (PAYMENT-PLAN-16 CI): the pinned version is still the one in the tree and the precondition still holds. Undated until go-live by Fatih's decision of 2026-12-02 (see the dependency suppression hygiene section of docs/platform/BACKLOG.md in the workspace repository).</notes>
         <packageUrl regex="true">^pkg:maven/org\.jetbrains\.kotlin/kotlin-stdlib-common@1\.9\.10$</packageUrl>
         <cve>CVE-2020-29582</cve>
     </suppress>
 
-    <suppress until="2026-12-01Z">
+    <suppress>
         <notes>CVE-2026-53914 affects org.jetbrains.kotlin:kotlin-gradle-plugin (build-cache
         metadata deserialization; vendor score 6.7). This Maven/Java service does not use that
         plugin and contains no Gradle build path; it only receives Kotlin runtime stdlib
@@ -21,122 +21,122 @@
         Dependency-Check JSON reports of the sec-depcheck-1 runs (2026-09-02): the tree contains
         kotlin-stdlib, kotlin-stdlib-common, kotlin-stdlib-jdk7 and kotlin-stdlib-jdk8 only. Versions
         pinned on purpose (see the CVE-2020-29582 rule). Remove once NVD narrows the CPE or the
-        transitive stdlib moves past the flagged coordinates.</notes>
+        transitive stdlib moves past the flagged coordinates. Re-assessed 2026-12-02 (PAYMENT-PLAN-16 CI): the pinned version is still the one in the tree and the precondition still holds. Undated until go-live by Fatih's decision of 2026-12-02 (see the dependency suppression hygiene section of docs/platform/BACKLOG.md in the workspace repository).</notes>
         <packageUrl regex="true">^pkg:maven/org\.jetbrains\.kotlin/(kotlin-stdlib@2\.2\.21|kotlin-stdlib-jdk7@2\.2\.21|kotlin-stdlib-jdk8@2\.2\.21|kotlin-stdlib-common@1\.9\.10)$</packageUrl>
         <cve>CVE-2026-53914</cve>
     </suppress>
 
-    <suppress until="2026-12-01Z">
+    <suppress>
         <notes>Spring Framework 6.2.0-6.2.19 is affected by CVE-2026-47884 only when
         XsltView renders an implicitly resolved view for a /** mapping. This REST service has no
         production dependency on XsltView or XsltViewResolver.
         DependencySecurityAssumptionsTest guards both APIs. The 6.2.x fix (6.2.20) is
         Enterprise-only; remove this version-pinned suppression after the Spring Boot 4 / Spring
-        Framework 7.0.9 migration.</notes>
+        Framework 7.0.9 migration. Re-assessed 2026-12-02 (PAYMENT-PLAN-16 CI): the pinned version is still the one in the tree and the precondition still holds. Undated until go-live by Fatih's decision of 2026-12-02 (see the dependency suppression hygiene section of docs/platform/BACKLOG.md in the workspace repository).</notes>
         <packageUrl regex="true">^pkg:maven/org\.springframework/spring-(aop|aspects|beans|context|context-support|core|expression|jcl|jdbc|messaging|orm|tx|web|webmvc|websocket)@6\.2\.19$</packageUrl>
         <cve>CVE-2026-47884</cve>
     </suppress>
 
-    <suppress until="2026-12-01Z">
+    <suppress>
         <notes>Spring Framework 6.2.0-6.2.19 is affected by CVE-2026-47885 when a WebFlux
         controller consumes Flux&lt;PartEvent&gt; with unlimited in-memory buffering, and by
         CVE-2026-47889 when WebFlux runs on the Jetty 12 Core reactive adapter. This service uses
         the servlet stack and the dependency tree contains no spring-webflux artifact.
         DependencySecurityAssumptionsTest fails if the reactive RouterFunction becomes loadable.
         The 6.2.x fix (6.2.20) is Enterprise-only; remove this version-pinned suppression after the
-        Spring Boot 4 / Spring Framework 7.0.9 migration.</notes>
+        Spring Boot 4 / Spring Framework 7.0.9 migration. Re-assessed 2026-12-02 (PAYMENT-PLAN-16 CI): the pinned version is still the one in the tree and the precondition still holds. Undated until go-live by Fatih's decision of 2026-12-02 (see the dependency suppression hygiene section of docs/platform/BACKLOG.md in the workspace repository).</notes>
         <packageUrl regex="true">^pkg:maven/org\.springframework/spring-(aop|aspects|beans|context|context-support|core|expression|jcl|jdbc|messaging|orm|tx|web|webmvc|websocket)@6\.2\.19$</packageUrl>
         <cve>CVE-2026-47885</cve>
         <cve>CVE-2026-47889</cve>
     </suppress>
 
-    <suppress until="2026-12-01Z">
+    <suppress>
         <notes>Spring Framework 6.2.0-6.2.19 is affected by CVE-2026-47886 when an application
         evaluates attacker-controlled SpEL with a reachable BigDecimal or BigInteger value. This
         service uses framework-owned static expressions and no production class depends on the
         Spring ExpressionParser or SpelExpressionParser APIs. DependencySecurityAssumptionsTest
         guards both parser entry points. The 6.2.x fix (6.2.20) is Enterprise-only; remove this
-        version-pinned suppression after the Spring Boot 4 / Spring Framework 7.0.9 migration.</notes>
+        version-pinned suppression after the Spring Boot 4 / Spring Framework 7.0.9 migration. Re-assessed 2026-12-02 (PAYMENT-PLAN-16 CI): the pinned version is still the one in the tree and the precondition still holds. Undated until go-live by Fatih's decision of 2026-12-02 (see the dependency suppression hygiene section of docs/platform/BACKLOG.md in the workspace repository).</notes>
         <packageUrl regex="true">^pkg:maven/org\.springframework/spring-(aop|aspects|beans|context|context-support|core|expression|jcl|jdbc|messaging|orm|tx|web|webmvc|websocket)@6\.2\.19$</packageUrl>
         <cve>CVE-2026-47886</cve>
     </suppress>
 
-    <suppress until="2026-12-01Z">
+    <suppress>
         <notes>Spring Framework 6.2.0-6.2.19 is affected by CVE-2026-47888 only in Spring
         RSocket applications using RSocketMessageHandler. This service has no RSocket dependency
         and no production class depends on RSocketMessageHandler. DependencySecurityAssumptionsTest
         guards both conditions. The 6.2.x fix (6.2.20) is Enterprise-only; remove this
-        version-pinned suppression after the Spring Boot 4 / Spring Framework 7.0.9 migration.</notes>
+        version-pinned suppression after the Spring Boot 4 / Spring Framework 7.0.9 migration. Re-assessed 2026-12-02 (PAYMENT-PLAN-16 CI): the pinned version is still the one in the tree and the precondition still holds. Undated until go-live by Fatih's decision of 2026-12-02 (see the dependency suppression hygiene section of docs/platform/BACKLOG.md in the workspace repository).</notes>
         <packageUrl regex="true">^pkg:maven/org\.springframework/spring-(aop|aspects|beans|context|context-support|core|expression|jcl|jdbc|messaging|orm|tx|web|webmvc|websocket)@6\.2\.19$</packageUrl>
         <cve>CVE-2026-47888</cve>
     </suppress>
 
-    <suppress until="2026-12-01Z">
+    <suppress>
         <notes>Spring Framework 6.2.0-6.2.19 is affected by CVE-2026-47891,
         CVE-2026-47892 and CVE-2026-47893; all three exploit paths require Spring WebFlux, and
         CVE-2026-47891 additionally requires the Aalto XML processor. This service uses the servlet
         stack and the 2026-09-02 Dependency-Check reports contain no spring-webflux artifact.
         DependencySecurityAssumptionsTest fails if the reactive RouterFunction becomes loadable.
-        Remove this rule after the Spring Boot 4 / Spring Framework 7.0.9 migration.</notes>
+        Remove this rule after the Spring Boot 4 / Spring Framework 7.0.9 migration. Re-assessed 2026-12-02 (PAYMENT-PLAN-16 CI): the pinned version is still the one in the tree and the precondition still holds. Undated until go-live by Fatih's decision of 2026-12-02 (see the dependency suppression hygiene section of docs/platform/BACKLOG.md in the workspace repository).</notes>
         <packageUrl regex="true">^pkg:maven/org\.springframework/spring-(aop|aspects|beans|context|context-support|core|expression|jcl|jdbc|messaging|orm|tx|web|webmvc|websocket)@6\.2\.19$</packageUrl>
         <cve>CVE-2026-47891</cve>
         <cve>CVE-2026-47892</cve>
         <cve>CVE-2026-47893</cve>
     </suppress>
 
-    <suppress until="2026-12-01Z">
+    <suppress>
         <notes>Spring Framework 6.2.0-6.2.19 is affected by CVE-2026-47890 when
         attacker-controlled data is rendered as view fragments over SSE. This service uses
         SseEmitter only for structured MFA event and Map payloads; no production class depends on
         ModelAndView or FragmentsRendering. DependencySecurityAssumptionsTest guards both view
         APIs while leaving ordinary SseEmitter payloads available. Remove this rule after the
-        Spring Boot 4 / Spring Framework 7.0.9 migration.</notes>
+        Spring Boot 4 / Spring Framework 7.0.9 migration. Re-assessed 2026-12-02 (PAYMENT-PLAN-16 CI): the pinned version is still the one in the tree and the precondition still holds. Undated until go-live by Fatih's decision of 2026-12-02 (see the dependency suppression hygiene section of docs/platform/BACKLOG.md in the workspace repository).</notes>
         <packageUrl regex="true">^pkg:maven/org\.springframework/spring-(aop|aspects|beans|context|context-support|core|expression|jcl|jdbc|messaging|orm|tx|web|webmvc|websocket)@6\.2\.19$</packageUrl>
         <cve>CVE-2026-47890</cve>
     </suppress>
 
-    <suppress until="2026-12-01Z">
+    <suppress>
         <notes>Spring Framework 6.2.0-6.2.19 is affected by CVE-2026-59313 when Spring MVC
         functional endpoints stream attacker-controlled plain-text SSE data. This service uses
         classic SseEmitter and no production class depends on org.springframework.web.servlet.function.
         DependencySecurityAssumptionsTest guards that package boundary. Remove this rule after the
-        Spring Boot 4 / Spring Framework 7.0.9 migration.</notes>
+        Spring Boot 4 / Spring Framework 7.0.9 migration. Re-assessed 2026-12-02 (PAYMENT-PLAN-16 CI): the pinned version is still the one in the tree and the precondition still holds. Undated until go-live by Fatih's decision of 2026-12-02 (see the dependency suppression hygiene section of docs/platform/BACKLOG.md in the workspace repository).</notes>
         <packageUrl regex="true">^pkg:maven/org\.springframework/spring-(aop|aspects|beans|context|context-support|core|expression|jcl|jdbc|messaging|orm|tx|web|webmvc|websocket)@6\.2\.19$</packageUrl>
         <cve>CVE-2026-59313</cve>
     </suppress>
 
-    <suppress until="2026-12-01Z">
+    <suppress>
         <notes>Spring Framework 6.2.0-6.2.19 is affected by CVE-2026-59283 when
         SimpleEvaluationContext is used with compiled SpEL expressions. Neither the relevant Java
         APIs nor spring.expression.compiler.mode appear in this repository.
         DependencySecurityAssumptionsTest guards both facts. Remove this rule after the Spring Boot
-        4 / Spring Framework 7.0.9 migration.</notes>
+        4 / Spring Framework 7.0.9 migration. Re-assessed 2026-12-02 (PAYMENT-PLAN-16 CI): the pinned version is still the one in the tree and the precondition still holds. Undated until go-live by Fatih's decision of 2026-12-02 (see the dependency suppression hygiene section of docs/platform/BACKLOG.md in the workspace repository).</notes>
         <packageUrl regex="true">^pkg:maven/org\.springframework/spring-(aop|aspects|beans|context|context-support|core|expression|jcl|jdbc|messaging|orm|tx|web|webmvc|websocket)@6\.2\.19$</packageUrl>
         <cve>CVE-2026-59283</cve>
     </suppress>
 
-    <suppress until="2026-12-01Z">
+    <suppress>
         <notes>Spring Framework 6.2.0-6.2.19 is affected by CVE-2026-59282 when
         user-controlled property paths are data-bound into a self-populating List whose elements
         expose nested properties. This repository uses neither Spring AutoPopulatingList nor the
         Commons Collections LazyList variants and defines no production List implementation.
         DependencySecurityAssumptionsTest guards those assumptions. Remove this rule after the
-        Spring Boot 4 / Spring Framework 7.0.9 migration.</notes>
+        Spring Boot 4 / Spring Framework 7.0.9 migration. Re-assessed 2026-12-02 (PAYMENT-PLAN-16 CI): the pinned version is still the one in the tree and the precondition still holds. Undated until go-live by Fatih's decision of 2026-12-02 (see the dependency suppression hygiene section of docs/platform/BACKLOG.md in the workspace repository).</notes>
         <packageUrl regex="true">^pkg:maven/org\.springframework/spring-(aop|aspects|beans|context|context-support|core|expression|jcl|jdbc|messaging|orm|tx|web|webmvc|websocket)@6\.2\.19$</packageUrl>
         <cve>CVE-2026-59282</cve>
     </suppress>
 
-    <suppress until="2026-12-01Z">
+    <suppress>
         <notes>Spring Security 6.5.0-6.5.11 is affected by CVE-2026-59270 when the embedded
         UnboundID LDAP server is configured and reachable. This service has neither the UnboundID
         server on its classpath nor spring.ldap.embedded configuration.
         DependencySecurityAssumptionsTest guards both facts. Remove this rule after the Spring Boot
-        4 / Spring Security 7.0.7 or 7.1.1 migration.</notes>
+        4 / Spring Security 7.0.7 or 7.1.1 migration. Re-assessed 2026-12-02 (PAYMENT-PLAN-16 CI): the pinned version is still the one in the tree and the precondition still holds. Undated until go-live by Fatih's decision of 2026-12-02 (see the dependency suppression hygiene section of docs/platform/BACKLOG.md in the workspace repository).</notes>
         <packageUrl regex="true">^pkg:maven/org\.springframework\.security/spring-security-(config|core|crypto|web)@6\.5\.11$</packageUrl>
         <cve>CVE-2026-59270</cve>
     </suppress>
 
-    <suppress until="2026-12-01Z">
+    <suppress>
         <notes>Spring Security 6.5.0-6.5.11 is affected by CVE-2026-47841 only when
         WebAuthn is enabled with userVerification REQUIRED and a distributed HTTP session store
         serializes the ceremony state. This service has no production dependency on the WebAuthn
@@ -147,12 +147,12 @@
         coordinates as the CVE-2026-59270 rule above.
         DependencySecurityAssumptionsTest guards the applicability conditions. The 6.5.x fix
         (6.5.12) is Enterprise-only; remove this version-pinned suppression after the Spring Boot
-        4 / Spring Security 7.0.7 or 7.1.1 migration.</notes>
+        4 / Spring Security 7.0.7 or 7.1.1 migration. Re-assessed 2026-12-02 (PAYMENT-PLAN-16 CI): the pinned version is still the one in the tree and the precondition still holds. Undated until go-live by Fatih's decision of 2026-12-02 (see the dependency suppression hygiene section of docs/platform/BACKLOG.md in the workspace repository).</notes>
         <packageUrl regex="true">^pkg:maven/org\.springframework\.security/spring-security-(config|core|crypto|web)@6\.5\.11$</packageUrl>
         <cve>CVE-2026-47841</cve>
     </suppress>
 
-    <suppress until="2026-12-01Z">
+    <suppress>
         <notes>Spring Security 6.5.0-6.5.11 is affected by CVE-2026-41707 only through
         DPoPProofJwtDecoderFactory, whose bounded jti cache lets a flood of requests evict a
         processed DPoP proof so it can be replayed. The factory ships in the OAuth2 JOSE module
@@ -161,41 +161,70 @@
         shared Spring Security CPE, so the selector covers the same four exact 6.5.11 coordinates
         as the rules above. DependencySecurityAssumptionsTest guards the applicability condition.
         The 6.5.x fix (6.5.12) is Enterprise-only; remove this version-pinned suppression after the
-        Spring Boot 4 / Spring Security 7.0.7 or 7.1.1 migration.</notes>
+        Spring Boot 4 / Spring Security 7.0.7 or 7.1.1 migration. Re-assessed 2026-12-02 (PAYMENT-PLAN-16 CI): the pinned version is still the one in the tree and the precondition still holds. Undated until go-live by Fatih's decision of 2026-12-02 (see the dependency suppression hygiene section of docs/platform/BACKLOG.md in the workspace repository).</notes>
         <packageUrl regex="true">^pkg:maven/org\.springframework\.security/spring-security-(config|core|crypto|web)@6\.5\.11$</packageUrl>
         <cve>CVE-2026-41707</cve>
     </suppress>
 
-    <suppress until="2026-12-01Z">
+    <suppress>
         <notes>Spring Cloud Commons 4.3.0-4.3.3 is affected by CVE-2026-59284 when writable
         /actuator/env is enabled without a property-key allow-list. The committed base allow-list
         excludes env and wildcard, and no application profile widens that exposure;
         DependencySecurityAssumptionsTest guards that repository-owned configuration. If env is
         deliberately exposed, configure management.endpoint.env.post.valid-keys-regex and reassess
-        this rule. Remove it after the Spring Boot 4 / Spring Cloud Commons 5.0.3 migration.</notes>
+        this rule. Remove it after the Spring Boot 4 / Spring Cloud Commons 5.0.3 migration. Re-assessed 2026-12-02 (PAYMENT-PLAN-16 CI): the pinned version is still the one in the tree and the precondition still holds. Undated until go-live by Fatih's decision of 2026-12-02 (see the dependency suppression hygiene section of docs/platform/BACKLOG.md in the workspace repository).</notes>
         <packageUrl regex="true">^pkg:maven/org\.springframework\.cloud/spring-cloud-(commons|context|starter)@4\.3\.3$</packageUrl>
         <cve>CVE-2026-59284</cve>
     </suppress>
 
-    <suppress until="2026-12-01Z">
-        <notes>DOMPurify 3.4.13, bundled in the org.webjars:swagger-ui 5.32.14 webjar, is affected
-        by CVE-2026-116803 (IN_PLACE sanitization with a hook that removes a parent or sibling
-        node) and CVE-2026-116804 (SAFE_FOR_TEMPLATES). Both are fixed in DOMPurify 3.4.17; the
-        DOMPurify security advisories rate them Low, while the NVD data used by Dependency-Check
-        scores them 10.0. Swagger UI 5.32.14 calls DOMPurify.sanitize only on markdown strings
-        (src/core/components/providers/markdown.jsx) with ADD_ATTR, FORBID_TAGS, ALLOW_DATA_ATTR
-        and FORBID_ATTR: it never passes a DOM node (IN_PLACE needs one), never sets
-        SAFE_FOR_TEMPLATES, and its only hook (beforeSanitizeElements) sets rel and removes
-        nothing. Swagger UI is switched off in the base and prod profiles
-        (springdoc.swagger-ui.enabled=false) and on only in the local and docker development
-        profiles. DependencySecurityAssumptionsTest guards the disabled-by-default configuration
-        and the reviewed webjar version. Checked 2026-10-29: the newest webjar, 5.34.0, bundles
-        DOMPurify 3.4.16 (swagger-ui-bundle.js carries version="3.4.16"), still one short of the
-        fix. Remove this rule once a swagger-ui webjar that bundles DOMPurify 3.4.17 or
-        later is released and pom.xml consumes it.</notes>
-        <packageUrl regex="true">^pkg:javascript/DOMPurify@3\.4\.13$</packageUrl>
-        <cve>CVE-2026-116803</cve>
-        <cve>CVE-2026-116804</cve>
+    <suppress>
+        <notes>Spring Security 6.5.0-6.5.12 is affected by CVE-2026-59331 only through RSocket
+        authentication with the default BasicAuthenticationPayloadExchangeConverter on a reachable
+        RSocket endpoint. This service has no RSocket dependency (the same precondition as the
+        CVE-2026-47888 rule). The 6.5.x fix (6.5.13) is Enterprise-only; the OSS fixes are 7.0.9
+        and 7.1.3. Dependency-Check matches Spring Security CVEs per jar through the shared CPE,
+        so the selector covers the same four exact 6.5.11 coordinates as the rules above.
+        DependencySecurityAssumptionsTest guards the precondition. Added 2026-12-02 from the
+        2026-11-19 advisory, before the scan reported it; undated until go-live by Fatih's
+        decision of 2026-12-02. Remove after the Spring Boot 4 migration.</notes>
+        <packageUrl regex="true">^pkg:maven/org\.springframework\.security/spring-security-(config|core|crypto|web)@6\.5\.11$</packageUrl>
+        <cve>CVE-2026-59331</cve>
+    </suppress>
+
+    <suppress>
+        <notes>Spring Security 6.5.0-6.5.12 is affected by CVE-2026-59273 only when untrusted input
+        is bound to a bean property of type ELRequestMatcher and that matcher is then invoked,
+        which evaluates the input as unrestricted SpEL. No production class depends on
+        ELRequestMatcher. The 6.5.x fix (6.5.13) is Enterprise-only; the OSS fixes are 7.0.9 and
+        7.1.3. The selector covers the same four exact 6.5.11 coordinates as the rules above.
+        DependencySecurityAssumptionsTest guards the precondition. Added 2026-12-02 from the
+        2026-11-19 advisory, before the scan reported it; undated until go-live by Fatih's
+        decision of 2026-12-02. Remove after the Spring Boot 4 migration.</notes>
+        <packageUrl regex="true">^pkg:maven/org\.springframework\.security/spring-security-(config|core|crypto|web)@6\.5\.11$</packageUrl>
+        <cve>CVE-2026-59273</cve>
+    </suppress>
+
+    <suppress>
+        <notes>DOMPurify 3.4.17, bundled in the org.webjars:swagger-ui 5.36.0 webjar, is affected by
+        CVE-2026-140391 (SAFE_FOR_TEMPLATES bypass, fixed in DOMPurify 3.4.18) and CVE-2026-144292
+        (SAFE_FOR_TEMPLATES bypass, fixed in DOMPurify 3.5.0). Both need the sanitizer to run with
+        SAFE_FOR_TEMPLATES enabled and the sanitized output to be re-parsed or compiled by a
+        template engine such as Vue or AngularJS. Swagger UI 5.36.0 does neither: its only
+        DOMPurify.sanitize call (the markdown renderer) passes ADD_ATTR, FORBID_TAGS (style, form),
+        ALLOW_DATA_ATTR and FORBID_ATTR, never SAFE_FOR_TEMPLATES; its only hook
+        (beforeSanitizeElements) sets rel and removes nothing; and the bundle is React, with no Vue
+        or AngularJS. The NVD data Dependency-Check uses scores CVE-2026-144292 at 10.0, while the
+        CVE record itself rates it lower (about 7.6) and CVE-2026-140391 at 5.1. No upgrade exists
+        yet: 5.36.0 (2026-11-23) is the newest swagger-ui release and still bundles 3.4.17. Swagger
+        UI is switched off in the base and prod profiles (springdoc.swagger-ui.enabled=false) and
+        on only in application-docker.yml. DependencySecurityAssumptionsTest guards the
+        disabled-by-default configuration and the reviewed webjar version. Added 2026-12-05 when
+        the PR scan reported it; undated until go-live by Fatih's decision of 2026-12-02. Remove
+        this rule once a swagger-ui webjar that bundles DOMPurify 3.5.0 or later is released and
+        pom.xml consumes it.</notes>
+        <packageUrl regex="true">^pkg:javascript/DOMPurify@3\.4\.17$</packageUrl>
+        <cve>CVE-2026-140391</cve>
+        <cve>CVE-2026-144292</cve>
     </suppress>
 
 </suppressions>

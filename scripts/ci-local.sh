@@ -61,7 +61,8 @@ step "$MVN" spotbugs:check
 
 echo ""
 echo "== Dependency Security =="
-step python3 scripts/check-suppression-expiry.py --warn-days 0
+# Undated suppressions are allowed until go-live (Fatih, 2026-12-02); drop the flag then.
+step python3 scripts/check-suppression-expiry.py --warn-days 0 --allow-undated
 if [ -z "${NVD_API_KEY:-}" ]; then
   echo "Dependency-Check: SKIPPED (export NVD_API_KEY to run the security gate)"
 else

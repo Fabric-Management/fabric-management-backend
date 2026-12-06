@@ -5,10 +5,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fabricmanagement.platform.realtime.dto.LiveCloseReason;
+import com.fabricmanagement.testsupport.OpenApiYaml;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import com.networknt.schema.JsonSchema;
 import com.networknt.schema.JsonSchemaFactory;
 import com.networknt.schema.SpecVersion;
@@ -53,8 +53,8 @@ class SalesOrderLiveOpenApiIT extends SalesOrderLiveItSupport {
             .andReturn()
             .getResponse()
             .getContentAsString(StandardCharsets.UTF_8);
-    document = new YAMLMapper().readValue(yaml, new TypeReference<Map<String, Object>>() {});
-    documentTree = (ObjectNode) new YAMLMapper().readTree(yaml);
+    document = OpenApiYaml.mapper().readValue(yaml, new TypeReference<Map<String, Object>>() {});
+    documentTree = (ObjectNode) OpenApiYaml.mapper().readTree(yaml);
     assertThat(document.get("openapi")).isEqualTo("3.1.0");
   }
 

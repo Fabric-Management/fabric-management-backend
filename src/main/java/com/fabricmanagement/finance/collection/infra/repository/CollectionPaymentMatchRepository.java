@@ -23,6 +23,11 @@ public interface CollectionPaymentMatchRepository
   List<CollectionPaymentMatch> findByTenantIdAndPaymentIdAndReversedAtIsNull(
       UUID tenant, UUID payment);
 
+  List<CollectionPaymentMatch> findByTenantIdAndIdIn(UUID tenant, java.util.Collection<UUID> ids);
+
+  List<CollectionPaymentMatch> findByTenantIdAndPaymentIdInAndReversedAtIsNull(
+      UUID tenant, java.util.Collection<UUID> payments);
+
   boolean existsByTenantIdAndPaymentIdAndReversedAtIsNull(UUID tenant, UUID payment);
 
   @Query(

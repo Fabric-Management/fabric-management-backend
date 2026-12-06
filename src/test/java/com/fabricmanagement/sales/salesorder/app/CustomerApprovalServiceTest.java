@@ -691,6 +691,96 @@ class CustomerApprovalServiceTest {
         .allSatisfy(action -> assertThat(action.reason()).isEqualTo("PERMISSION_DENIED"));
   }
 
+  // ── A sent version carries a ready payment plan (COL-D-072) ────────────────────────────
+
+  @Test
+  void aCurrencyWithoutAReadyPaymentPlanKeepsTheOrderFromBeingSent() {
+    when(permissions.can(any(), eq("sales"), eq("write"))).thenReturn(true);
+    when(paymentPlans.sendBlock(order))
+        .thenReturn(
+            Optional.of(
+                new SalesOrderPaymentPlanService.SendBlock(
+                    SalesOrderPaymentPlanService.PLAN_INCOMPLETE, List.of("EUR"))));
+
+    CustomerApprovalDtos.Capability capability =
+        capability(
+            service.state(order.getId(), SALES), CustomerApprovalDtos.Action.SEND_FOR_APPROVAL);
+    assertThat(capability.allowed()).isFalse();
+    assertThat(capability.reason()).isEqualTo("PAYMENT_PLAN_INCOMPLETE");
+    assertThat(capability.currencies()).containsExactly("EUR");
+
+    // The command gives the same answer; nothing is frozen and nothing reaches the customer.
+    assertThatThrownBy(() -> service.sendForApproval(order.getId(), null, SALES))
+        .isInstanceOfSatisfying(
+            OrderDomainException.class,
+            exception -> {
+              assertThat(exception.getErrorCode()).isEqualTo("PAYMENT_PLAN_INCOMPLETE");
+              assertThat(exception.getDetails()).containsEntry("currencies", List.of("EUR"));
+            });
+    verify(versions, never()).save(any());
+    verify(mailer, never()).sendApprovalRequest(any(), any(), any(), any(), any(), any());
+    assertThat(saved).isEmpty();
+  }
+
+  @Test
+  void thePaymentPlanIsAskedAfterEveryOtherCondition() {
+    when(permissions.can(any(), eq("sales"), eq("write"))).thenReturn(true);
+    when(paymentPlans.sendBlock(order))
+        .thenReturn(
+            Optional.of(
+                new SalesOrderPaymentPlanService.SendBlock(
+                    SalesOrderPaymentPlanService.PLAN_MISSING, List.of("GBP"))));
+    when(intake.confirmationBlockers(any(), any())).thenReturn(List.of("PIECE_TAKEN"));
+
+    CustomerApprovalDtos.Capability capability =
+        capability(
+            service.state(order.getId(), SALES), CustomerApprovalDtos.Action.SEND_FOR_APPROVAL);
+
+    assertThat(capability.reason()).isEqualTo("NOT_CONFIRMABLE");
+    assertThat(capability.currencies()).isEmpty();
+  }
+
+  @Test
+  void anOrderWithAReadyPlanIsOfferedForSendingWithNoCurrencyNamed() {
+    when(permissions.can(any(), eq("sales"), eq("write"))).thenReturn(true);
+
+    assertThat(service.state(order.getId(), SALES).actions())
+        .allSatisfy(action -> assertThat(action.currencies()).isEmpty());
+    assertThat(
+            capability(
+                    service.state(order.getId(), SALES),
+                    CustomerApprovalDtos.Action.SEND_FOR_APPROVAL)
+                .allowed())
+        .isTrue();
+  }
+
+  @Test
+  void informationCopiesAreNotHeldBackByThePaymentPlan() {
+    when(permissions.can(any(), eq("sales"), eq("write"))).thenReturn(true);
+    when(paymentPlans.sendBlock(order))
+        .thenReturn(
+            Optional.of(
+                new SalesOrderPaymentPlanService.SendBlock(
+                    SalesOrderPaymentPlanService.PLAN_MISSING, List.of("GBP"))));
+
+    assertThat(
+            capability(
+                    service.state(order.getId(), SALES),
+                    CustomerApprovalDtos.Action.SEND_INFORMATION)
+                .allowed())
+        .isTrue();
+    service.sendInformation(order.getId(), SALES);
+    verify(mailer).sendInformation(any(), any(), any(), any());
+  }
+
+  private static CustomerApprovalDtos.Capability capability(
+      CustomerApprovalDtos.State state, CustomerApprovalDtos.Action of) {
+    return state.actions().stream()
+        .filter(action -> action.action() == of)
+        .findFirst()
+        .orElseThrow();
+  }
+
   private static String reason(CustomerApprovalDtos.State state, CustomerApprovalDtos.Action of) {
     return state.actions().stream()
         .filter(action -> action.action() == of)

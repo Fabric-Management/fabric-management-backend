@@ -55,7 +55,9 @@ import com.fabricmanagement.sales.salesorder.domain.SalesOrderLine;
 import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanContent;
 import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanInput;
 import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanTypes.ChequeDateMode;
+import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanTypes.DateTrigger;
 import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanTypes.Frequency;
+import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanTypes.Kind;
 import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanTypes.Method;
 import com.fabricmanagement.sales.salesorder.dto.CustomerApprovalDtos;
 import com.fabricmanagement.sales.salesorder.dto.OrderPartyDtos.ApprovalAuthorityView;
@@ -267,6 +269,8 @@ class CustomerApprovalFlowIT {
             .unit("MT")
             .unitPrice(Money.of(new BigDecimal("4.20"), "GBP"))
             .build());
+    // An order is sent only with a ready payment plan (COL-D-072): sales writes it in the draft.
+    writePlan(threeMonthlyInstalments());
     planned();
     TenantContext.clear();
   }
@@ -551,6 +555,177 @@ class CustomerApprovalFlowIT {
         .containsEntry("source_missing", false);
   }
 
+  // ── A sent version carries a ready payment plan (COL-D-072, COL-D-085) ─────────────────
+
+  @Test
+  void sendIsRefusedWhileACurrencyHasNoReadyPlan() {
+    // 100 MT at GBP 4.20 and 100 MT at EUR 2.50: GBP 420.00 and EUR 250.00 to pay.
+    startOrder(gbp("4.20"), eur("2.50"));
+    writePlan(new PaymentPlanInput(List.of(allOnOneDate("GBP", "420.00"))));
+    planned();
+
+    CustomerApprovalDtos.Capability capability = sendCapability();
+    assertThat(capability.allowed()).isFalse();
+    assertThat(capability.reason()).isEqualTo("PAYMENT_PLAN_INCOMPLETE");
+    assertThat(capability.currencies()).containsExactly("EUR");
+    assertSendRefusedForThePlan("PAYMENT_PLAN_INCOMPLETE", "EUR");
+  }
+
+  @Test
+  void sendIsRefusedWithoutACurrentPlan() {
+    startOrder(gbp("4.20"), eur("2.50"));
+    planned();
+
+    CustomerApprovalDtos.Capability missing = sendCapability();
+    assertThat(missing.allowed()).isFalse();
+    assertThat(missing.reason()).isEqualTo("PAYMENT_PLAN_MISSING");
+    assertThat(missing.currencies()).containsExactly("GBP", "EUR");
+    assertSendRefusedForThePlan("PAYMENT_PLAN_MISSING", "GBP", "EUR");
+    assertThat(count("sales_ord.order_payment_plan")).as("the system writes no plan").isZero();
+
+    // Sales writes the plan of both currencies; then the EUR price changes under it.
+    moveOrder(order -> order.moveFlowTo(OrderFlowStage.DRAFT));
+    writePlan(
+        new PaymentPlanInput(
+            List.of(allOnOneDate("GBP", "420.00"), allOnOneDate("EUR", "250.00"))));
+    planned();
+    assertThat(sendCapability().allowed()).isTrue();
+    jdbc.update(
+        "UPDATE sales_ord.sales_order_line SET unit_price = 3.00"
+            + " WHERE sales_order_id = ? AND currency = 'EUR'",
+        orderId);
+
+    CustomerApprovalDtos.Capability stale = sendCapability();
+    assertThat(stale.allowed()).isFalse();
+    assertThat(stale.reason()).isEqualTo("PAYMENT_PLAN_STALE");
+    assertThat(stale.currencies()).containsExactly("GBP", "EUR");
+    assertSendRefusedForThePlan("PAYMENT_PLAN_STALE", "GBP", "EUR");
+  }
+
+  @Test
+  void aCurrencyWithNothingToPayNeedsNoPlan() {
+    // Fully priced at GBP 0 and EUR 250: only the EUR plan is asked for.
+    startOrder(gbp("0.00"), eur("2.50"));
+    writePlan(new PaymentPlanInput(List.of(allOnOneDate("EUR", "250.00"))));
+    planned();
+    assertThat(sendCapability().allowed()).isTrue();
+    assertThat(sendCapability().currencies()).isEmpty();
+    send();
+    assertThat(
+            asSales(
+                () ->
+                    versions.findByTenantIdAndSalesOrderIdOrderByVersionNoDesc(tenantId, orderId)))
+        .singleElement()
+        .satisfies(
+            version ->
+                assertThat(version.getContent().paymentPlan().currencyGroups())
+                    .extracting(PaymentPlanContent.CurrencyGroup::currency)
+                    .containsExactly("EUR"));
+
+    // Fully priced at zero in every currency: no plan at all is asked for...
+    startOrder(gbp("0.00"));
+    planned();
+    assertThat(sendCapability().allowed()).isTrue();
+    // ...while the other approval conditions still apply: without a valid approver nothing goes.
+    revokeJane();
+    assertThat(sendCapability().reason()).isEqualTo(ApproverAuthorities.AUTHORITY_INACTIVE);
+    authorityId = grantJane();
+    clearInvocations(mailer);
+    send();
+    assertThat(
+            asSales(
+                () ->
+                    versions.findByTenantIdAndSalesOrderIdOrderByVersionNoDesc(tenantId, orderId)))
+        .singleElement()
+        .satisfies(version -> assertThat(version.getContent().paymentPlan()).isNull());
+    assertThat(count("sales_ord.order_payment_plan")).as("the system writes no plan").isZero();
+
+    // The same order with one line that has no price: a missing price is not a zero price.
+    startOrder(gbp("0.00"), null);
+    planned();
+    clearInvocations(mailer);
+    CustomerApprovalDtos.Capability unpriced = sendCapability();
+    assertThat(unpriced.allowed()).isFalse();
+    assertThat(unpriced.reason()).isEqualTo("PAYMENT_PLAN_MISSING");
+    assertThat(unpriced.currencies()).containsExactly("GBP");
+    assertSendRefusedForThePlan("PAYMENT_PLAN_MISSING", "GBP");
+  }
+
+  @Test
+  void anEmptyPlanForNothingToPayIsNeitherFrozenNorAgreed() {
+    // Fully priced at GBP 0; sales saved a GBP group without a line, which is ready (COL-D-085).
+    startOrder(gbp("0.00"));
+    writePlan(new PaymentPlanInput(List.of(new PaymentPlanInput.CurrencyInput("GBP", null, null))));
+    planned();
+    assertThat(sendCapability().allowed()).isTrue();
+
+    String token = send();
+    var verified = publicApprovals.verify(token, code(token));
+    assertThat(verified.version().content().paymentPlan()).isNull();
+    publicApprovals.approve(token, verified.session(), "203.0.113.7", "JUnit");
+
+    // The order is confirmed; there is no plan to agree, so finance receives nothing.
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT status FROM sales_ord.sales_order WHERE id = ?", String.class, orderId))
+        .isEqualTo("CONFIRMED");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM sales_ord.order_payment_plan_revision r"
+                    + " JOIN sales_ord.order_payment_plan p ON p.id = r.plan_id"
+                    + " WHERE p.sales_order_id = ? AND r.state = 'AGREED'",
+                Integer.class,
+                orderId))
+        .isZero();
+    assertThat(obligationsOf(orderId)).isZero();
+  }
+
+  @Test
+  void completedPlanIsFrozenInTheSentVersion() {
+    startOrder(gbp("4.20"), eur("2.50"));
+    // The incomplete draft saves: readiness is asked only when the order is sent (COL-D-044).
+    writePlan(new PaymentPlanInput(List.of(allOnOneDate("GBP", "420.00"))));
+    planned();
+    assertThat(sendCapability().currencies()).containsExactly("EUR");
+
+    // Sales takes the order back, completes the EUR plan and hands the order over again.
+    moveOrder(order -> order.moveFlowTo(OrderFlowStage.DRAFT));
+    writePlan(
+        new PaymentPlanInput(
+            List.of(allOnOneDate("GBP", "420.00"), allOnOneDate("EUR", "250.00"))));
+    planned();
+    assertThat(sendCapability().allowed()).isTrue();
+    String token = send();
+
+    PaymentPlanContent frozen =
+        publicApprovals.verify(token, code(token)).version().content().paymentPlan();
+    assertThat(frozen.validationIssues()).isEmpty();
+    assertThat(frozen.currencyGroups())
+        .extracting(PaymentPlanContent.CurrencyGroup::currency)
+        .containsExactlyInAnyOrder("GBP", "EUR");
+    // Every line is one sales wrote: entered by hand, with the amount and method it was given.
+    List<PaymentPlanContent.Line> written =
+        frozen.currencyGroups().stream().flatMap(group -> group.lines().stream()).toList();
+    assertThat(written)
+        .allSatisfy(
+            line -> {
+              assertThat(line.manual()).isTrue();
+              assertThat(line.method()).isEqualTo(Method.BANK_TRANSFER);
+            });
+    assertThat(written)
+        .extracting(line -> line.amount().toPlainString())
+        .containsExactlyInAnyOrder("420.00", "250.00");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM sales_ord.order_payment_plan_line l"
+                    + " JOIN sales_ord.order_payment_plan_currency c ON c.id = l.currency_group_id"
+                    + " WHERE c.revision_id = ?",
+                Integer.class,
+                frozen.revisionId()))
+        .as("no plan line exists that sales did not write")
+        .isEqualTo(2);
+  }
+
   @Test
   void versionsKeepTheSellerNameThatWasCurrentWhenTheyWereFrozen() {
     String original = tenants.findById(tenantId).orElseThrow().getName();
@@ -599,6 +774,8 @@ class CustomerApprovalFlowIT {
     } finally {
       TenantContext.clear();
     }
+    // The new line changed the total, so sales writes the payment plan again before sending.
+    planThePayment();
     String token = send();
 
     // After sending, both lines' preferences change on the order itself.
@@ -1252,20 +1429,122 @@ class CustomerApprovalFlowIT {
     return token.getValue();
   }
 
-  /** The seller plans three monthly cash instalments while the order is still being prepared. */
+  /**
+   * The seller plans three monthly cash instalments for the order as it is priced now. A plan is
+   * written while the order is a draft, so sales takes the planned order back first and hands it
+   * over again afterwards, as it would to change anything else about the order.
+   */
   private void planThePayment() {
-    // A plan is written while the order is a draft, so sales takes the planned order back first and
-    // hands it over again afterwards, as it would to change anything else about the order.
     moveOrder(order -> order.moveFlowTo(OrderFlowStage.DRAFT));
-    Long orderVersion =
-        asSales(() -> orders.findByTenantIdAndId(tenantId, orderId).orElseThrow().getVersion());
+    writePlan(threeMonthlyInstalments());
+    planned();
+  }
+
+  /** Sales saves {@code plan} as the draft order's payment plan, replacing an earlier draft. */
+  private void writePlan(PaymentPlanInput plan) {
+    var current = asSales(() -> paymentPlans.read(orderId, sales));
     asSales(
         () ->
             paymentPlans.save(
                 orderId,
-                new Save(UUID.randomUUID(), orderVersion, 0L, threeMonthlyInstalments(), "Terms"),
+                new Save(
+                    UUID.randomUUID(),
+                    current.orderVersion(),
+                    current.planVersion(),
+                    plan,
+                    "Terms"),
                 sales));
-    planned();
+  }
+
+  /**
+   * Starts another draft order of the same customer, one line of 100 MT per price, and makes it the
+   * order the helpers of this class work on. A {@code null} price is a line without a price.
+   */
+  private void startOrder(Money... prices) {
+    TenantContext.setCurrentTenantId(tenantId);
+    TenantContext.setCurrentUserId(sales);
+    try {
+      SalesOrder order =
+          SalesOrder.builder()
+              .tradingPartnerId(partnerId)
+              .orderNumber("SO-" + UUID.randomUUID().toString().substring(0, 8))
+              .status(OrderStatus.DRAFT)
+              .orderDate(LocalDate.now())
+              .contactName("Order desk")
+              .contactEmail("orders@northern-garments.example")
+              .approverContactId(janesAddress)
+              .build();
+      order.applyDeliveryTerms(
+          DeliveryTerms.of(DeliveryTerm.FCA, "Felixstowe", IncotermsVersion.INCOTERMS_2020));
+      order.applyDeliveryTermStatus(null, null);
+      orderId = orders.saveAndFlush(order).getId();
+      for (Money price : prices) {
+        lines.saveAndFlush(
+            SalesOrderLine.builder()
+                .salesOrderId(orderId)
+                .productId(UUID.randomUUID())
+                .productDesc("Cotton poplin 140 cm")
+                .requestedQty(new BigDecimal("100"))
+                .unit("MT")
+                .unitPrice(price)
+                .build());
+      }
+    } finally {
+      TenantContext.clear();
+    }
+  }
+
+  private static Money gbp(String unitPrice) {
+    return Money.of(new BigDecimal(unitPrice), "GBP");
+  }
+
+  private static Money eur(String unitPrice) {
+    return Money.of(new BigDecimal(unitPrice), "EUR");
+  }
+
+  /** The simplest plan of one currency: all of it, on one date, by bank transfer. */
+  private static PaymentPlanInput.CurrencyInput allOnOneDate(String currency, String amount) {
+    return new PaymentPlanInput.CurrencyInput(
+        currency,
+        null,
+        List.of(
+            new PaymentPlanInput.Row(
+                null,
+                Kind.INSTALMENT,
+                new BigDecimal(amount),
+                Method.BANK_TRANSFER,
+                DateTrigger.EXPLICIT_DATE,
+                LocalDate.now().plusDays(30),
+                null)));
+  }
+
+  /** What the backend says about "Send for approval" for the current order. */
+  private CustomerApprovalDtos.Capability sendCapability() {
+    return asSales(() -> customerApprovals.state(orderId, sales)).actions().stream()
+        .filter(action -> action.action() == CustomerApprovalDtos.Action.SEND_FOR_APPROVAL)
+        .findFirst()
+        .orElseThrow();
+  }
+
+  /** The send command is refused for the payment plan, with the currencies the capability names. */
+  private void assertSendRefusedForThePlan(String code, String... currencies) {
+    assertThatThrownBy(() -> asSales(() -> customerApprovals.sendForApproval(orderId, null, sales)))
+        .isInstanceOfSatisfying(
+            OrderDomainException.class,
+            refusal -> {
+              assertThat(refusal.getErrorCode()).isEqualTo(code);
+              assertThat(refusal.getHttpStatus()).isEqualTo(409);
+              assertThat(refusal.getDetails()).containsEntry("currencies", List.of(currencies));
+            });
+    assertThat(count("sales_ord.order_version")).as("no version is frozen").isZero();
+    assertThat(count("sales_ord.customer_approval")).as("no approval is requested").isZero();
+    verify(mailer, never()).sendApprovalRequest(any(), any(), any(), any(), any(), any());
+  }
+
+  /** Rows of {@code table} that belong to the current order. */
+  private int count(String table) {
+    return jdbc.queryForObject(
+        "SELECT count(*) FROM " + table + " WHERE sales_order_id = ?", Integer.class, orderId);
   }
 
   /**

@@ -14,6 +14,7 @@ import com.fabricmanagement.finance.collection.infra.repository.CollectionPaymen
 import com.fabricmanagement.finance.payment.app.PaymentService;
 import com.fabricmanagement.finance.payment.domain.Payment;
 import com.fabricmanagement.finance.payment.domain.PaymentAllocation;
+import com.fabricmanagement.finance.payment.domain.PaymentMethod;
 import com.fabricmanagement.finance.period.app.port.FinancialPeriodGuard;
 import com.fabricmanagement.finance.period.domain.exception.ClosedFinancialPeriodException;
 import java.math.BigDecimal;
@@ -105,10 +106,35 @@ public class CollectionOverSettlementService {
       ids.add(match.getId());
       BigDecimal rest = match.getAmount().subtract(slice.take());
       if (rest.signum() > 0)
-        ids.add(again(row, match, match.getChequeId(), rest, request, actor, REMAINDER).getId());
+        ids.add(
+            again(
+                    row,
+                    match,
+                    match.getChequeId(),
+                    rest,
+                    request,
+                    actor,
+                    REMAINDER,
+                    match.isMethodDifferenceConfirmed())
+                .getId());
       if (target != null) {
-        posting.requirePayment(posting.payment(match.getPaymentId()), target);
-        ids.add(again(target, match, null, slice.take(), request, actor, "").getId());
+        var paid = posting.payment(match.getPaymentId());
+        posting.requirePayment(paid, target);
+        // COL-D-079 as in the posting step: the rest of a cleared cheque is the cheque itself.
+        boolean chequeMoney = paid.getMethod() == PaymentMethod.CHEQUE;
+        posting.requireMethodConfirmation(
+            target, chequeMoney, Boolean.TRUE.equals(request.confirmsAgreedCheque()));
+        ids.add(
+            again(
+                    target,
+                    match,
+                    null,
+                    slice.take(),
+                    request,
+                    actor,
+                    "",
+                    CollectionPostingService.differsFromAgreedCheque(target, chequeMoney))
+                .getId());
       }
     }
     if (refund)
@@ -297,7 +323,8 @@ public class CollectionOverSettlementService {
       BigDecimal amount,
       CollectionRequests.ResolveOverSettlement request,
       UUID actor,
-      String prefix) {
+      String prefix,
+      boolean methodDifferenceConfirmed) {
     Instant occurred = request.occurredAt();
     return matches.saveAndFlush(
         CollectionPaymentMatch.create(
@@ -308,7 +335,8 @@ public class CollectionOverSettlementService {
             request.effectiveDate(),
             occurred,
             actor,
-            prefix + request.reason()));
+            prefix + request.reason(),
+            methodDifferenceConfirmed));
   }
 
   private void changed(CollectionObligation row) {

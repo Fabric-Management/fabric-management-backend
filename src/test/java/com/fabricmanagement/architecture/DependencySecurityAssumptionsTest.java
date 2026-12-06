@@ -37,7 +37,7 @@ class DependencySecurityAssumptionsTest {
           .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
           .importPackages("com.fabricmanagement");
   private static final String REVIEWED_SWAGGER_UI_BUNDLE =
-      "META-INF/resources/webjars/swagger-ui/5.32.14/swagger-ui-bundle.js";
+      "META-INF/resources/webjars/swagger-ui/5.36.0/swagger-ui-bundle.js";
 
   @Test
   void webFluxMustRemainOffTheClasspath() {
@@ -80,8 +80,8 @@ class DependencySecurityAssumptionsTest {
   void rSocketMustRemainUnused() {
     assertThat(ClassUtils.isPresent("io.rsocket.RSocket", getClass().getClassLoader()))
         .as(
-            "CVE-2026-47888: RSocket must remain off the classpath while the Spring Framework"
-                + " 6.2.19 suppression is active")
+            "CVE-2026-47888/CVE-2026-59331: RSocket must remain off the classpath while the"
+                + " Spring Framework 6.2.19 and Spring Security 6.5.11 suppressions are active")
         .isFalse();
     assertNoProductionDependency(
         "org.springframework.messaging.rsocket.annotation.support.RSocketMessageHandler",
@@ -258,6 +258,14 @@ class DependencySecurityAssumptionsTest {
   }
 
   @Test
+  void elRequestMatcherMustRemainUnused() {
+    assertNoProductionDependency(
+        "org.springframework.security.web.util.matcher.ELRequestMatcher",
+        "CVE-2026-59273: ELRequestMatcher usage requires a new untrusted-SpEL vulnerability"
+            + " assessment");
+  }
+
+  @Test
   void swaggerUiMustRemainDisabledByDefaultAndInProduction() throws IOException {
     List<YamlProperty> switches =
         loadApplicationYamlProperties().stream()
@@ -265,17 +273,23 @@ class DependencySecurityAssumptionsTest {
             .toList();
 
     assertThat(valuesIn(switches, "application.yml"))
-        .as("CVE-2026-116803: Swagger UI must stay off in the base profile")
+        .as(
+            "CVE-2026-144292/CVE-2026-140391: Swagger UI must stay off in the base profile while"
+                + " the DOMPurify 3.4.17 suppression is active")
         .containsOnly("false");
     assertThat(valuesIn(switches, "application-prod.yml"))
-        .as("CVE-2026-116803: Swagger UI must stay off in the prod profile")
+        .as(
+            "CVE-2026-144292/CVE-2026-140391: Swagger UI must stay off in the prod profile while"
+                + " the DOMPurify 3.4.17 suppression is active")
         .containsOnly("false");
   }
 
   @Test
   void swaggerUiWebjarMustRemainTheReviewedVersion() {
     assertThat(getClass().getClassLoader().getResource(REVIEWED_SWAGGER_UI_BUNDLE))
-        .as("CVE-2026-116803: a new swagger-ui webjar needs a new DOMPurify call-site review")
+        .as(
+            "CVE-2026-144292/CVE-2026-140391: a new swagger-ui webjar needs a new DOMPurify"
+                + " call-site review and a new suppression decision")
         .isNotNull();
   }
 
@@ -331,13 +345,6 @@ class DependencySecurityAssumptionsTest {
     }
   }
 
-  private static List<String> valuesIn(List<YamlProperty> properties, String fileName) {
-    return properties.stream()
-        .filter(property -> property.file().getFileName().toString().equals(fileName))
-        .map(property -> String.valueOf(property.value()))
-        .toList();
-  }
-
   private static boolean isPropertyOrDescendant(String candidate, String propertyName) {
     return candidate.equals(propertyName)
         || candidate.startsWith(propertyName + ".")
@@ -352,6 +359,13 @@ class DependencySecurityAssumptionsTest {
     return Arrays.stream(String.valueOf(value).split(","))
         .map(String::trim)
         .filter(token -> !token.isEmpty());
+  }
+
+  private static List<String> valuesIn(List<YamlProperty> properties, String fileName) {
+    return properties.stream()
+        .filter(property -> property.file().getFileName().toString().equals(fileName))
+        .map(property -> String.valueOf(property.value()))
+        .toList();
   }
 
   private record YamlProperty(Path file, String name, Object value) {}
