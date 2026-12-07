@@ -47,9 +47,17 @@ class SalesEndpointAuthorizationArchTest {
     Map<String, Category> expected = expectedClassifications();
 
     assertThat(mappedSalesMethods())
-        .hasSize(180)
+        .hasSize(181)
         .containsExactlyInAnyOrderElementsOf(expected.keySet());
-    assertThat(expected).hasSize(180);
+    assertThat(expected).hasSize(181);
+  }
+
+  @Test
+  void orderIntakeCatalogueReadsNeedSalesReadOnly() throws Exception {
+    for (String action : List.of("search", "details")) {
+      assertThat(preAuthorize("OrderIntakeProductController", action))
+          .isEqualTo("@auth.can(authentication, 'sales', 'read')");
+    }
   }
 
   @Test
@@ -491,7 +499,7 @@ class SalesEndpointAuthorizationArchTest {
     add(result, "SalesStockPlanningController", Category.MUTATION, "policy");
     add(result, "DraftStockLiveController", Category.TRANSACTIONAL_READ, "subscribe");
     // SOI order intake (D1-D8).
-    add(result, "OrderIntakeProductController", Category.REFERENCE_READ, "search");
+    add(result, "OrderIntakeProductController", Category.REFERENCE_READ, "search", "details");
     add(result, "OrderIntakeAvailabilityController", Category.REFERENCE_READ, "get");
     add(result, "OrderIntakeStockPreviewController", Category.REFERENCE_READ, "preview");
     add(
