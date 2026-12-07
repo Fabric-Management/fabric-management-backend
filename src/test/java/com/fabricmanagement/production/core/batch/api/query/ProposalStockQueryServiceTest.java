@@ -420,6 +420,46 @@ class ProposalStockQueryServiceTest {
   }
 
   @Test
+  void variantSummarySeparatesMeasuredWidthsFromUnmeasuredAndUnavailableRolls() {
+    UUID otherColour = UUID.randomUUID();
+    Batch navy = lot(COLOR, null);
+    Batch unmeasured = lot(COLOR, null);
+    Batch sage = lot(otherColour, null);
+    when(batchRepository.findByTenantIdAndProductIdAndIsActiveTrue(TENANT, PRODUCT))
+        .thenReturn(List.of(navy, unmeasured, sage));
+    when(widthRepository.findByTenantIdAndBatchIdInAndIsActiveTrue(eq(TENANT), anyList()))
+        .thenReturn(List.of(width(navy.getId(), "155.00"), width(sage.getId(), "160")));
+    when(stockUnitRepository.findByTenantIdAndBatchIdInAndIsActiveTrue(eq(TENANT), anyList()))
+        .thenReturn(
+            List.of(
+                stockPiece(navy, "100", "26", StockUnitStatus.AVAILABLE, false),
+                stockPiece(unmeasured, "60", null, StockUnitStatus.AVAILABLE, false),
+                stockPiece(sage, "90", "23", StockUnitStatus.RESERVED, false),
+                stockPiece(sage, "40", "10", StockUnitStatus.AVAILABLE, true)));
+
+    var colours = service.offerableVariants(TENANT, PRODUCT);
+
+    var navyStock =
+        colours.stream().filter(row -> COLOR.equals(row.colorId())).findFirst().orElseThrow();
+    assertThat(navyStock.stock().packages()).containsExactlyEntriesOf(Map.of(PackageType.ROLL, 2L));
+    assertThat(navyStock.stock().metres()).isEqualByComparingTo("160");
+    assertThat(navyStock.stock().kilograms()).isNull();
+    assertThat(navyStock.widths())
+        .singleElement()
+        .satisfies(
+            width -> {
+              assertThat(width.value()).isEqualByComparingTo("155");
+              assertThat(width.stock().metres()).isEqualByComparingTo("100");
+              assertThat(width.stock().kilograms()).isEqualByComparingTo("26");
+            });
+    var sageStock =
+        colours.stream().filter(row -> otherColour.equals(row.colorId())).findFirst().orElseThrow();
+    assertThat(sageStock.stock().packages()).isEmpty();
+    assertThat(sageStock.stock().unknownPieces()).isEqualTo(1);
+    assertThat(sageStock.widths()).isEmpty();
+  }
+
+  @Test
   void offerableSummaryDoesNotReuseWeightRecordedBeforeALengthCut() {
     Batch lot = lot(COLOR, null);
     StockUnit remnant = stockPiece(lot, "35", "8", StockUnitStatus.AVAILABLE, false);
