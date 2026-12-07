@@ -27,6 +27,7 @@ import com.fabricmanagement.production.core.stockunit.infra.repository.StockUnit
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumMap;
@@ -38,6 +39,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -145,8 +147,83 @@ public class ProposalStockQueryService {
             .stream()
             .filter(batch -> SALEABLE_LOT_STATUSES.contains(batch.getStatus()))
             .toList();
+    Map<UUID, MutableOfferableStock> totals = new HashMap<>();
+    summarizeLots(
+        tenantId,
+        batches,
+        false,
+        (batch, lot) ->
+            totals
+                .computeIfAbsent(batch.getProductId(), ignored -> new MutableOfferableStock())
+                .add(lot));
+    return totals.entrySet().stream()
+        .collect(Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().toSummary()));
+  }
+
+  /** Single-product dropdown stock, grouped by recorded colour and measured finished width. */
+  public List<ColourStockSummary> offerableVariants(UUID tenantId, UUID productId) {
+    List<Batch> batches =
+        batchRepository.findByTenantIdAndProductIdAndIsActiveTrue(tenantId, productId).stream()
+            .filter(batch -> SALEABLE_LOT_STATUSES.contains(batch.getStatus()))
+            .toList();
     if (batches.isEmpty()) {
-      return Map.of();
+      return List.of();
+    }
+    Map<UUID, BatchFinishedWidthMeasurement> widths =
+        latestWidths(tenantId, batches.stream().map(Batch::getId).toList());
+    Map<UUID, MutableOfferableStock> byColour = new HashMap<>();
+    Map<UUID, Map<MeasuredWidth, MutableOfferableStock>> byWidth = new HashMap<>();
+    summarizeLots(
+        tenantId,
+        batches,
+        true,
+        (batch, lot) -> {
+          UUID colour = batch.getColorId();
+          byColour.computeIfAbsent(colour, ignored -> new MutableOfferableStock()).add(lot);
+          var measurement = widths.get(batch.getId());
+          if (measurement != null && lot.availablePieces > 0) {
+            var width =
+                new MeasuredWidth(
+                    measurement.getWidthValue().stripTrailingZeros(),
+                    normalise(measurement.getWidthUnit()));
+            byWidth
+                .computeIfAbsent(colour, ignored -> new HashMap<>())
+                .computeIfAbsent(width, ignored -> new MutableOfferableStock())
+                .add(lot);
+          }
+        });
+    List<ColourStockSummary> result = new ArrayList<>();
+    byColour.forEach(
+        (colour, stock) ->
+            result.add(
+                new ColourStockSummary(
+                    colour,
+                    stock.toSummary(),
+                    byWidth.getOrDefault(colour, Map.of()).entrySet().stream()
+                        .map(
+                            width ->
+                                new WidthStockSummary(
+                                    width.getKey().value(),
+                                    width.getKey().unit(),
+                                    width.getValue().toSummary()))
+                        .sorted(
+                            Comparator.comparing(WidthStockSummary::value)
+                                .thenComparing(WidthStockSummary::unit))
+                        .toList())));
+    return result.stream()
+        .sorted(
+            Comparator.comparing(
+                ColourStockSummary::colorId, Comparator.nullsFirst(Comparator.naturalOrder())))
+        .toList();
+  }
+
+  private void summarizeLots(
+      UUID tenantId,
+      List<Batch> batches,
+      boolean applyFabricRollPolicy,
+      BiConsumer<Batch, MutableOfferableStock> consume) {
+    if (batches.isEmpty()) {
+      return;
     }
 
     List<UUID> batchIds = batches.stream().map(Batch::getId).toList();
@@ -171,15 +248,13 @@ public class ProposalStockQueryService {
                     Collectors.toMap(
                         QualityGradeQueryService.QualityGradeReference::id, Function.identity()));
 
-    Map<UUID, MutableOfferableStock> totals = new HashMap<>();
     for (Batch batch : batches) {
       Optional<BatchPrimaryMeasureService.Resolution> resolution =
           measureService.findResolution(batch.getProductType());
       if (resolution.isEmpty()) {
         continue;
       }
-      MutableOfferableStock total =
-          totals.computeIfAbsent(batch.getProductId(), ignored -> new MutableOfferableStock());
+      MutableOfferableStock total = new MutableOfferableStock();
       for (StockUnit unit : unitsByBatch.getOrDefault(batch.getId(), List.of())) {
         if (unit.getStatus() == StockUnitStatus.DEPLETED
             || unit.getStatus() == StockUnitStatus.DISPOSED) {
@@ -194,18 +269,25 @@ public class ProposalStockQueryService {
                 cut,
                 grades,
                 reservedLots.contains(batch.getId()),
-                false);
+                applyFabricRollPolicy
+                    && batch.getProductType()
+                        == com.fabricmanagement.product.core.domain.ProductType.FABRIC
+                    && resolution.get().primaryMeasure() == PrimaryMeasure.LENGTH);
         if (piece.state() == PieceState.UNKNOWN) {
           total.unknownPieces++;
         } else if (piece.state() == PieceState.ELIGIBLE) {
           total.packages.merge(unit.getPackageType(), 1L, Long::sum);
           total.availablePieces++;
           Optional<BigDecimal> kg =
-              measureService.toCanonical(
-                  unit.getCurrentWeight(), unit.getUnit(), PrimaryMeasure.WEIGHT);
+              resolution.get().primaryMeasure() == PrimaryMeasure.WEIGHT
+                  ? Optional.of(piece.canonicalMeasure())
+                  : measureService.toCanonical(
+                      unit.getCurrentWeight(), unit.getUnit(), PrimaryMeasure.WEIGHT);
           Optional<BigDecimal> metres =
-              measureService.toCanonical(
-                  unit.getLength(), unit.getLengthUnit(), PrimaryMeasure.LENGTH);
+              resolution.get().primaryMeasure() == PrimaryMeasure.LENGTH
+                  ? Optional.of(piece.canonicalMeasure())
+                  : measureService.toCanonical(
+                      unit.getLength(), unit.getLengthUnit(), PrimaryMeasure.LENGTH);
           // A length cut updates the remaining length but does not reweigh the piece.
           if (kg.isPresent() && cut == null) {
             total.kilograms = total.kilograms.add(kg.get());
@@ -219,10 +301,16 @@ public class ProposalStockQueryService {
           }
         }
       }
+      consume.accept(batch, total);
     }
-    return totals.entrySet().stream()
-        .collect(Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().toSummary()));
   }
+
+  private record MeasuredWidth(BigDecimal value, String unit) {}
+
+  public record ColourStockSummary(
+      UUID colorId, OfferableStockSummary stock, List<WidthStockSummary> widths) {}
+
+  public record WidthStockSummary(BigDecimal value, String unit, OfferableStockSummary stock) {}
 
   public record OfferableStockSummary(
       Map<PackageType, Long> packages,
@@ -242,6 +330,16 @@ public class ProposalStockQueryService {
     private boolean metresIncomplete;
     private long availablePieces;
     private long unknownPieces;
+
+    private void add(MutableOfferableStock lot) {
+      lot.packages.forEach((type, count) -> packages.merge(type, count, Long::sum));
+      kilograms = kilograms.add(lot.kilograms);
+      metres = metres.add(lot.metres);
+      kilogramsIncomplete |= lot.kilogramsIncomplete;
+      metresIncomplete |= lot.metresIncomplete;
+      availablePieces += lot.availablePieces;
+      unknownPieces += lot.unknownPieces;
+    }
 
     private OfferableStockSummary toSummary() {
       return new OfferableStockSummary(

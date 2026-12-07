@@ -58040,6 +58040,83 @@ paths:
       summary: "Fibre, yarn and fabric products the customer may order"
       tags:
       - Order Intake
+  /api/v1/sales/order-intake/products/{productId}:
+    get:
+      operationId: getOrderIntakeProductDetails
+      parameters:
+      - in: path
+        name: productId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: customerId
+        required: false
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseOrderIntakeProductDetails"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: Catalogue price and advisory stock by colour and measured width
+      tags:
+      - Order Intake
   /api/v1/sales/order-intake/products/{productId}/stock-live-events:
     get:
       description: Uses the shared SSE channel. Reads current access and stock revision
@@ -72933,6 +73010,24 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/OrderIntakeAvailability"
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+        message:
+          type: string
+        success:
+          type: boolean
+        timestamp:
+          type: string
+          format: date-time
+        warnings:
+          type: array
+          items:
+            type: string
+    ApiResponseOrderIntakeProductDetails:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/OrderIntakeProductDetails"
         error:
           $ref: "#/components/schemas/ErrorDetail"
         message:
@@ -92217,6 +92312,52 @@ components:
       - allowed
       - reason
       - requiredPermissions
+    OrderIntakeColourStock:
+      type: object
+      properties:
+        colorId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: Null for colourless lots
+        stock:
+          $ref: "#/components/schemas/OrderIntakeProductStock"
+        widths:
+          type: array
+          description: Measured widths with offerable stock
+          items:
+            $ref: "#/components/schemas/OrderIntakeWidthStock"
+      required:
+      - colorId
+      - stock
+      - widths
+    OrderIntakeProductDetails:
+      type: object
+      properties:
+        baseUnit:
+          type: string
+        colours:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderIntakeColourStock"
+        currency:
+          type:
+          - string
+          - "null"
+        customerSpecific:
+          type: boolean
+        listPrice:
+          type:
+          - number
+          - "null"
+          description: Catalogue price per base unit
+      required:
+      - baseUnit
+      - colours
+      - currency
+      - customerSpecific
+      - listPrice
     OrderIntakeProductOption:
       type: object
       properties:
@@ -92800,6 +92941,22 @@ components:
       - notCoveredByReadyStock
       - unknown
       - unverifiedHold
+    OrderIntakeWidthStock:
+      type: object
+      properties:
+        stock:
+          $ref: "#/components/schemas/OrderIntakeProductStock"
+        unit:
+          type: string
+          enum:
+          - CM
+          - IN
+        value:
+          type: number
+      required:
+      - stock
+      - unit
+      - value
     OrderLineAllocationInput:
       type: object
       properties:

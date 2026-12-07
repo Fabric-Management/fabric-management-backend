@@ -7,6 +7,8 @@ import com.fabricmanagement.product.core.dto.ProductDto;
 import com.fabricmanagement.product.core.dto.ProductSalesDefinitionDto;
 import com.fabricmanagement.production.core.batch.api.query.ProposalStockQueryService;
 import com.fabricmanagement.production.core.batch.api.query.ProposalStockQueryService.OfferableStockSummary;
+import com.fabricmanagement.sales.common.exception.OrderIntakeException;
+import com.fabricmanagement.sales.orderintake.dto.OrderIntakeProductDetails;
 import com.fabricmanagement.sales.orderintake.dto.OrderIntakeProductOption;
 import com.fabricmanagement.sales.orderintake.dto.OrderIntakeProductStock;
 import com.fabricmanagement.sales.salesproduct.domain.SalesProduct;
@@ -41,6 +43,29 @@ public class OrderIntakeProductSearchService {
   private final ProductSalesDefinitionQueryService productDefinitions;
   private final SalesProductRepository catalogue;
   private final ProposalStockQueryService stockQuery;
+
+  public OrderIntakeProductDetails details(UUID productId, UUID customerId) {
+    UUID tenantId = TenantContext.requireTenantId();
+    var definition =
+        productDefinitions
+            .find(tenantId, productId)
+            .filter(ProductSalesDefinitionDto::active)
+            .orElseThrow(() -> OrderIntakeException.productNotAvailable(productId));
+    var entries =
+        catalogue.findAllByTenantIdAndProductIdInAndIsActiveTrue(tenantId, List.of(productId));
+    if (!visible(entries, customerId)) {
+      throw OrderIntakeException.productNotVisible(productId);
+    }
+    var price = preferredEntry(entries, customerId);
+    return new OrderIntakeProductDetails(
+        definition.baseUnit(),
+        price.map(SalesProduct::getListPrice).orElse(null),
+        price.map(SalesProduct::getCurrency).orElse(null),
+        price.map(entry -> entry.getCustomerId() != null).orElse(false),
+        stockQuery.offerableVariants(tenantId, productId).stream()
+            .map(OrderIntakeProductDetails.ColourStock::from)
+            .toList());
+  }
 
   public List<OrderIntakeProductOption> search(
       UUID customerId, ProductType productType, String query) {
