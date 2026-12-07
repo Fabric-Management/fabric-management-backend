@@ -276,6 +276,16 @@ public class DemoTransactionSeeder {
                 tenantId,
                 salesEx);
           }
+          // Its own transaction and its own catch: a failure here leaves the confirmed orders.
+          try {
+            salesDemoSeeder.seedPlannedFor(tenantId);
+          } catch (Exception plannedEx) {
+            log.warn(
+                "Planned sales demo order seeding failed for tenant {} — continuing; confirmed"
+                    + " demo orders unaffected.",
+                tenantId,
+                plannedEx);
+          }
         });
   }
 

@@ -23,7 +23,10 @@ import com.fabricmanagement.platform.user.domain.SystemUser;
 import com.fabricmanagement.product.core.api.facade.ProductFacade;
 import com.fabricmanagement.product.core.dto.ProductDto;
 import com.fabricmanagement.sales.salesorder.app.DemoSeedPlanAgreement;
+import com.fabricmanagement.sales.salesorder.app.DemoSeedPlanning;
 import com.fabricmanagement.sales.salesorder.app.SalesOrderService;
+import com.fabricmanagement.sales.salesorder.domain.DeliveryTerm;
+import com.fabricmanagement.sales.salesorder.domain.IncotermsVersion;
 import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanInput;
 import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanTypes.DateTrigger;
 import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanTypes.Kind;
@@ -68,20 +71,32 @@ import org.springframework.transaction.annotation.Transactional;
  * playground may receive; either way the events are retried forever. The pool gets every user who
  * may own the work (FlowBoard write and finance read).
  *
- * <p>Runs in its OWN transaction ({@link Propagation#REQUIRES_NEW}) and is invoked from {@link
- * DemoTransactionSeeder} inside a try/catch, so any failure here (e.g. the confirm rule-engine
- * path) can never roll back the finance demo or fail playground init — worst case the
- * margin/backlog views stay empty while every other view keeps its real data.
+ * <p>{@link #seedPlannedFor} adds two orders of another kind: drafts that planning has finished and
+ * that are ready to be sent for the customer's approval, one with no payment plan and one with a
+ * plan that does not yet add up to the order. They show what the send action says about the payment
+ * plan (PAYMENT-PLAN-16 S1) and can be worked on in the screens: sales takes such an order back to
+ * the draft, writes the plan, and hands it to planning again. They are confirmed by nothing, so
+ * they open no instalments, no collection follow-ups and no approval request, and nothing is
+ * e-mailed.
+ *
+ * <p>Each method runs in its OWN transaction ({@link Propagation#REQUIRES_NEW}) and is invoked from
+ * {@link DemoTransactionSeeder} inside its own try/catch, so any failure here (e.g. the confirm
+ * rule-engine path) can never roll back the finance demo, the other seeder or playground init —
+ * worst case the margin/backlog views stay empty while every other view keeps its real data.
  */
 @Component
 @RequiredArgsConstructor
 @Slf4j
 public class SalesDemoSeeder {
 
+  /** Where the planned orders are handed over (FCA): the port the tenant ships from. */
+  private static final String DELIVERY_PLACE = "Felixstowe";
+
   private final TradingPartnerService tradingPartnerService;
   private final ProductFacade productFacade;
   private final SalesOrderService salesOrderService;
   private final DemoSeedPlanAgreement planAgreement;
+  private final DemoSeedPlanning planning;
   private final ContactService contactService;
   private final OrganizationContactAssignmentService contactAssignments;
   private final BoardService boardService;
@@ -162,6 +177,60 @@ public class SalesDemoSeeder {
     }
 
     log.info("Successfully provisioned sales demo orders for tenant: {}", tenantId);
+  }
+
+  /**
+   * Seeds the two draft orders that planning has finished and whose payment plan stops them from
+   * being sent for approval. The first has no plan at all; the second has a deposit only, so its
+   * plan is saved as an incomplete draft (the instalments do not add up to the order total).
+   */
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  public void seedPlannedFor(UUID tenantId) {
+    Optional<ProductDto> wool = productFacade.findCanonicalFiberProduct("WO");
+    Optional<ProductDto> polyester = productFacade.findCanonicalFiberProduct("PES");
+    if (wool.isEmpty() || polyester.isEmpty()) {
+      log.warn("Shared WO/PES fibres not published; skipping planned demo orders: {}", tenantId);
+      return;
+    }
+
+    UUID callerId = TenantContext.getCurrentUserId();
+    if (callerId == null) {
+      TenantContext.setCurrentUserId(SystemUser.ID);
+    }
+    try {
+      TradingPartnerDto europa = findPartner(tenantId, FinanceDemoSeeder.CUSTOMER_EUROPA);
+      TradingPartnerDto global = findPartner(tenantId, FinanceDemoSeeder.CUSTOMER_GLOBAL);
+      LocalDate today = LocalDate.now(clock);
+
+      // EUR 30,000 and no payment plan: the send action names the missing plan and EUR.
+      plannedOrder(
+          europa,
+          "EUR",
+          "SO-DEMO-EUR-002",
+          today,
+          wool.get(),
+          "300",
+          "100.00",
+          buyer(FinanceDemoSeeder.CUSTOMER_EUROPA),
+          List.of());
+      // USD 30,000 of which only a USD 10,000 deposit is planned: the plan is incomplete for USD.
+      plannedOrder(
+          global,
+          "USD",
+          "SO-DEMO-GFW-002",
+          today,
+          polyester.get(),
+          "600",
+          "50.00",
+          buyer(FinanceDemoSeeder.CUSTOMER_GLOBAL),
+          List.of(
+              instalment(
+                  new BigDecimal("10000.00"), Method.BANK_TRANSFER, today.plusDays(30), null)));
+    } finally {
+      TenantContext.setCurrentUserId(callerId);
+    }
+
+    log.info("Successfully provisioned planned sales demo orders for tenant: {}", tenantId);
   }
 
   private TradingPartnerDto findPartner(UUID tenantId, String name) {
@@ -254,8 +323,53 @@ public class SalesDemoSeeder {
       ContactSpec approver,
       List<PaymentPlanInput.Row> planRows) {
     UUID approverContact = approverContact(customer, approver);
-    boolean byCheque = planRows.stream().anyMatch(row -> row.method() == Method.CHEQUE);
 
+    SalesOrderDto order =
+        salesOrderService.createOrder(
+            draftRequest(
+                customer, currency, reference, orderDate, product, qty, unitPrice, planRows));
+    // Fresh playground tenants confirm directly; an approval policy leaves the order pending.
+    salesOrderService.confirmDemoSeedOrder(order.getId());
+    planAgreement.agree(order.getId(), approver.name(), approverContact);
+  }
+
+  /**
+   * A draft that planning has finished: the customer's buyer is its approver, the delivery term is
+   * entered (the date planning proposes refers to it) and the order stands at "planning complete".
+   * With no {@code planRows} the order carries no payment plan.
+   */
+  private void plannedOrder(
+      TradingPartnerDto customer,
+      String currency,
+      String reference,
+      LocalDate orderDate,
+      ProductDto product,
+      String qty,
+      String unitPrice,
+      ContactSpec approver,
+      List<PaymentPlanInput.Row> planRows) {
+    UUID approverContact = approverContact(customer, approver);
+
+    CreateSalesOrderRequest req =
+        draftRequest(customer, currency, reference, orderDate, product, qty, unitPrice, planRows);
+    req.setDeliveryTerm(DeliveryTerm.FCA);
+    req.setDeliveryPlace(DELIVERY_PLACE);
+    req.setIncotermsVersion(IncotermsVersion.INCOTERMS_2020);
+
+    SalesOrderDto order = salesOrderService.createOrder(req);
+    planning.plan(order.getId(), approver.name(), approverContact);
+  }
+
+  /** What sales enters for one priced product line and the payment plan it wrote, if any. */
+  private static CreateSalesOrderRequest draftRequest(
+      TradingPartnerDto customer,
+      String currency,
+      String reference,
+      LocalDate orderDate,
+      ProductDto product,
+      String qty,
+      String unitPrice,
+      List<PaymentPlanInput.Row> planRows) {
     CreateSalesOrderRequest req = new CreateSalesOrderRequest();
     req.setPartnerId(customer.getId());
     req.setCustomerReference(reference);
@@ -270,17 +384,16 @@ public class SalesDemoSeeder {
                 .unitPrice(new BigDecimal(unitPrice))
                 .currency(currency)
                 .build()));
-    // Where the tenant agrees the own share of cheques, the customer pays with its own cheques.
-    req.setPaymentPlan(
-        new PaymentPlanInput(
-            List.of(
-                new PaymentPlanInput.CurrencyInput(
-                    currency, null, planRows, byCheque ? 100 : null))));
-
-    SalesOrderDto order = salesOrderService.createOrder(req);
-    // Fresh playground tenants confirm directly; an approval policy leaves the order pending.
-    salesOrderService.confirmDemoSeedOrder(order.getId());
-    planAgreement.agree(order.getId(), approver.name(), approverContact);
+    if (!planRows.isEmpty()) {
+      boolean byCheque = planRows.stream().anyMatch(row -> row.method() == Method.CHEQUE);
+      // Where the tenant agrees the own share of cheques, the customer pays with its own cheques.
+      req.setPaymentPlan(
+          new PaymentPlanInput(
+              List.of(
+                  new PaymentPlanInput.CurrencyInput(
+                      currency, null, planRows, byCheque ? 100 : null))));
+    }
+    return req;
   }
 
   /**

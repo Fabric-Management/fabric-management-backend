@@ -11,7 +11,14 @@ import com.fabricmanagement.platform.auth.dto.SignupIntent;
 import com.fabricmanagement.platform.communication.app.EmailTemplateRenderer;
 import com.fabricmanagement.platform.communication.app.NotificationService;
 import com.fabricmanagement.platform.organization.domain.OrganizationType;
+import com.fabricmanagement.platform.user.domain.SystemUser;
+import com.fabricmanagement.sales.salesorder.app.ApproverAuthorities;
 import com.fabricmanagement.sales.salesorder.app.DemoSeedPlanAgreement;
+import com.fabricmanagement.sales.salesorder.app.OrderIntakeHooks;
+import com.fabricmanagement.sales.salesorder.app.SalesOrderPaymentPlanService;
+import com.fabricmanagement.sales.salesorder.domain.SalesOrder;
+import com.fabricmanagement.sales.salesorder.infra.repository.SalesOrderLineRepository;
+import com.fabricmanagement.sales.salesorder.infra.repository.SalesOrderRepository;
 import com.fabricmanagement.testsupport.AbstractFabricAppIntegrationTest;
 import com.fabricmanagement.testsupport.PendingSignupFixtures;
 import java.math.BigDecimal;
@@ -19,7 +26,9 @@ import java.math.RoundingMode;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,11 +36,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * The sales demo through the real register-first signup, verified in the database (PAYMENT-PLAN-16
- * A05): every seeded order carries a payment plan its customer's representative agreed, finance has
- * built its instalments, and one demo customer holds money with no order behind it.
+ * A05): every confirmed seeded order carries a payment plan its customer's representative agreed,
+ * finance has built its instalments, and one demo customer holds money with no order behind it. Two
+ * further seeded orders are drafts that planning finished, whose payment plan is what stops them
+ * from being sent for the customer's approval.
  *
  * <p>Runs on the real application role ({@code fabric_app}, row-level security in force);
  * assertions read across tenants through the system {@link JdbcTemplate}.
@@ -43,6 +55,12 @@ class SalesDemoSeederIT extends AbstractFabricAppIntegrationTest {
       " JOIN common_company.trading_partner_registry r ON r.id = p.registry_id";
 
   @Autowired private TenantOnboardingService onboardingService;
+  @Autowired private SalesOrderRepository orders;
+  @Autowired private SalesOrderLineRepository orderLines;
+  @Autowired private SalesOrderPaymentPlanService paymentPlans;
+  @Autowired private ApproverAuthorities approverAuthorities;
+  @Autowired private OrderIntakeHooks intake;
+  @Autowired private TransactionTemplate transactions;
 
   /** Cross-tenant access (BYPASSRLS) for assertions; the application itself runs as fabric_app. */
   @Autowired
@@ -76,9 +94,9 @@ class SalesDemoSeederIT extends AbstractFabricAppIntegrationTest {
         .atMost(Duration.ofSeconds(60))
         .untilAsserted(() -> assertThat(instalments(tenant)).hasSize(4));
 
-    // Every seeded order is confirmed and its plan is agreed and activated, with its proof: the
+    // Every confirmed seeded order has its plan agreed and activated, with its proof: the
     // customer's buyer approved the frozen version, and the record says it is demo data.
-    List<Map<String, Object>> orders =
+    List<Map<String, Object>> confirmed =
         systemJdbc.queryForList(
             "SELECT so.customer_reference, so.status, rev.state, rev.activated_at,"
                 + " a.status AS approval_status, a.decided_by_name, a.user_agent,"
@@ -90,16 +108,16 @@ class SalesDemoSeederIT extends AbstractFabricAppIntegrationTest {
                 + " LEFT JOIN sales_ord.customer_approval a ON a.id = rev.agreed_approval_id"
                 + " LEFT JOIN sales_ord.order_version v ON v.id = a.order_version_id"
                 + " WHERE so.tenant_id = ? AND so.customer_reference LIKE 'SO-DEMO-%'"
-                + " ORDER BY so.customer_reference",
+                + " AND so.status = 'CONFIRMED' ORDER BY so.customer_reference",
             tenant);
-    assertThat(orders)
+    assertThat(confirmed)
         .extracting(
             row -> row.get("customer_reference") + " approved by " + row.get("decided_by_name"))
         .containsExactly(
             "SO-DEMO-CAL-001 approved by Fiona Campbell",
             "SO-DEMO-EUR-001 approved by Julia Becker",
             "SO-DEMO-GFW-001 approved by Sarah Mitchell");
-    assertThat(orders)
+    assertThat(confirmed)
         .allSatisfy(
             row -> {
               assertThat(row.get("status")).isEqualTo("CONFIRMED");
@@ -171,6 +189,142 @@ class SalesDemoSeederIT extends AbstractFabricAppIntegrationTest {
               assertThat(payment.get("matches")).isEqualTo(0L);
               assertThat(payment.get("orders")).isEqualTo(0L);
             });
+  }
+
+  /**
+   * The planned seeds stand where a real order stands once planning finished: a draft at "planning
+   * complete", the customer's buyer designated as approver under a valid authority, and planning's
+   * date proposed. Nothing else blocks the order, so the send action's reason is its payment plan
+   * alone: none for Europa (EUR), a deposit that leaves USD incomplete for Global.
+   */
+  @Test
+  void plannedDraftsAreReadyToSendExceptForTheirPaymentPlan() {
+    UUID tenant = signupPlayground();
+
+    // The planned seed runs right after the confirmed one, once the signup has committed.
+    await()
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(() -> assertThat(plannedOrders(tenant)).hasSize(2));
+
+    List<Map<String, Object>> planned = plannedOrders(tenant);
+    assertThat(planned)
+        .extracting(row -> (String) row.get("customer_reference"))
+        .containsExactly("SO-DEMO-EUR-002", "SO-DEMO-GFW-002");
+    assertThat(planned)
+        .allSatisfy(
+            row -> {
+              assertThat(row.get("status")).isEqualTo("DRAFT");
+              assertThat(row.get("flow_stage")).isEqualTo("PLANNED");
+              assertThat(row.get("planning_round")).isEqualTo(1);
+              assertThat(row.get("has_approver")).isEqualTo(true);
+              assertThat(row.get("proposals")).isEqualTo(1L);
+              // Handed over, taken up and completed: three moves on record.
+              assertThat(row.get("flow_events")).isEqualTo(3L);
+              // The planning work sits in the planning queue, as after a real hand-over.
+              assertThat(row.get("work_items")).isEqualTo(1L);
+              // Nothing was sent and nobody approved: no request exists.
+              assertThat(row.get("approvals")).isEqualTo(0L);
+            });
+    assertThat(
+            systemJdbc.queryForObject(
+                "SELECT count(*) FROM finance.collection_obligation o"
+                    + " JOIN sales_ord.sales_order so ON so.id = o.order_id"
+                    + " WHERE o.tenant_id = ? AND so.customer_reference IN"
+                    + " ('SO-DEMO-EUR-002', 'SO-DEMO-GFW-002')",
+                Long.class,
+                tenant))
+        .as("a draft opens no instalment in Collections")
+        .isZero();
+
+    // Europa has no plan at all: the plan is missing for EUR.
+    assertThat(sendBlock(tenant, "SO-DEMO-EUR-002"))
+        .hasValueSatisfying(
+            block -> {
+              assertThat(block.reason()).isEqualTo(SalesOrderPaymentPlanService.PLAN_MISSING);
+              assertThat(block.currencies()).containsExactly("EUR");
+            });
+    // Global has a deposit only: the plan is incomplete for USD.
+    assertThat(sendBlock(tenant, "SO-DEMO-GFW-002"))
+        .hasValueSatisfying(
+            block -> {
+              assertThat(block.reason()).isEqualTo(SalesOrderPaymentPlanService.PLAN_INCOMPLETE);
+              assertThat(block.currencies()).containsExactly("USD");
+            });
+
+    // The buyer holds a valid authority, and no intake rule blocks either order.
+    assertThat(approverOf(tenant, "SO-DEMO-EUR-002")).isEqualTo("Julia Becker");
+    assertThat(approverOf(tenant, "SO-DEMO-GFW-002")).isEqualTo("Sarah Mitchell");
+    assertThat(confirmationBlockers(tenant, "SO-DEMO-EUR-002")).isEmpty();
+    assertThat(confirmationBlockers(tenant, "SO-DEMO-GFW-002")).isEmpty();
+  }
+
+  /** The planned seeds: reference, stage, approver, proposal and history, each as one row. */
+  private List<Map<String, Object>> plannedOrders(UUID tenant) {
+    return systemJdbc.queryForList(
+        "SELECT so.customer_reference, so.status, so.flow_stage, so.planning_round,"
+            + " so.approver_contact_id IS NOT NULL AS has_approver,"
+            + " (SELECT count(*) FROM sales_ord.delivery_proposal d"
+            + " WHERE d.sales_order_id = so.id) AS proposals,"
+            + " (SELECT count(*) FROM sales_ord.order_flow_event e"
+            + " WHERE e.sales_order_id = so.id) AS flow_events,"
+            + " (SELECT count(*) FROM sales_ord.order_work_assignment w"
+            + " WHERE w.sales_order_id = so.id) AS work_items,"
+            + " (SELECT count(*) FROM sales_ord.customer_approval a"
+            + " WHERE a.sales_order_id = so.id) AS approvals"
+            + " FROM sales_ord.sales_order so"
+            + " WHERE so.tenant_id = ? AND so.customer_reference IN"
+            + " ('SO-DEMO-EUR-002', 'SO-DEMO-GFW-002')"
+            + " ORDER BY so.customer_reference",
+        tenant);
+  }
+
+  /** What the send action says about the seeded order's payment plan, as the tenant sees it. */
+  private Optional<SalesOrderPaymentPlanService.SendBlock> sendBlock(
+      UUID tenant, String reference) {
+    return inTenant(tenant, () -> paymentPlans.sendBlock(order(tenant, reference)));
+  }
+
+  /** The approver the order's request would go to; the order must have a valid one. */
+  private String approverOf(UUID tenant, String reference) {
+    return inTenant(
+        tenant,
+        () -> {
+          var resolution = approverAuthorities.resolve(order(tenant, reference));
+          assertThat(resolution.block()).isNull();
+          return resolution.approver().name();
+        });
+  }
+
+  private List<String> confirmationBlockers(UUID tenant, String reference) {
+    return inTenant(
+        tenant,
+        () -> {
+          SalesOrder order = order(tenant, reference);
+          var active =
+              orderLines.findBySalesOrderIdAndIsActiveTrueOrderByCreatedAtAsc(order.getId());
+          return intake.confirmationBlockers(order, active);
+        });
+  }
+
+  /** Runs {@code read} in one transaction as the system user in the tenant, as a seeder would. */
+  private <T> T inTenant(UUID tenant, Supplier<T> read) {
+    return TenantContext.executeInTenantContext(
+        tenant,
+        () -> {
+          TenantContext.setCurrentUserId(SystemUser.ID);
+          return transactions.execute(status -> read.get());
+        });
+  }
+
+  private SalesOrder order(UUID tenant, String reference) {
+    UUID id =
+        systemJdbc.queryForObject(
+            "SELECT id FROM sales_ord.sales_order"
+                + " WHERE tenant_id = ? AND customer_reference = ?",
+            UUID.class,
+            tenant,
+            reference);
+    return orders.findByTenantIdAndId(tenant, id).orElseThrow();
   }
 
   /** Each instalment finance holds for the tenant: customer, order, currency, kind, method, sum. */
