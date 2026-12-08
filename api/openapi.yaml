@@ -100650,6 +100650,9 @@ components:
         createdAt:
           type: string
           format: date-time
+        customerName:
+          type: string
+          description: Trading partner display name on order lists
         customerReference:
           type: string
         deadline:
@@ -100714,6 +100717,14 @@ components:
           type: boolean
         paymentTerms:
           type: string
+        quantityTotals:
+          type:
+          - array
+          - "null"
+          description: "Ordered quantities from active, non-cancelled lines grouped\
+            \ by sales unit on lists. Empty when no lines count, null when unavailable."
+          items:
+            $ref: "#/components/schemas/SalesOrderQuantityTotalDto"
         quoteId:
           type: string
           format: uuid
@@ -102919,6 +102930,21 @@ components:
           format: int32
           maximum: 3650
           minimum: 1
+    SalesOrderQuantityTotalDto:
+      type: object
+      description: Total ordered quantity for one sales unit
+      properties:
+        quantity:
+          type:
+          - string
+          - "null"
+          description: Exact decimal quantity as text; null if any line in this unit
+            is unmeasured
+        unit:
+          type: string
+      required:
+      - quantity
+      - unit
     SalesOrderTextFieldEdit:
       type: object
       additionalProperties: false

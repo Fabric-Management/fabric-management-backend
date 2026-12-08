@@ -34,8 +34,12 @@ import com.fabricmanagement.platform.user.infra.repository.UserDepartmentReposit
 import com.fabricmanagement.platform.user.infra.repository.UserRepository;
 import com.fabricmanagement.sales.salesorder.domain.OrderStatus;
 import com.fabricmanagement.sales.salesorder.domain.SalesOrder;
+import com.fabricmanagement.sales.salesorder.domain.SalesOrderLine;
+import com.fabricmanagement.sales.salesorder.domain.SalesOrderLineStatus;
+import com.fabricmanagement.sales.salesorder.infra.repository.SalesOrderLineRepository;
 import com.fabricmanagement.sales.salesorder.infra.repository.SalesOrderRepository;
 import com.fabricmanagement.testsupport.AbstractIntegrationTest;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
@@ -67,6 +71,7 @@ class SalesOrderObjectScopeIT extends AbstractIntegrationTest {
   @Autowired private TradingPartnerRegistryRepository tradingPartnerRegistryRepository;
   @Autowired private TradingPartnerRepository tradingPartnerRepository;
   @Autowired private SalesOrderRepository salesOrderRepository;
+  @Autowired private SalesOrderLineRepository salesOrderLineRepository;
   @Autowired private CacheManager cacheManager;
 
   @MockitoBean private PermissionEvaluator permissionEvaluator;
@@ -81,6 +86,7 @@ class SalesOrderObjectScopeIT extends AbstractIntegrationTest {
   private UUID tenantAId;
   private UUID tenantBId;
   private UUID partnerAId;
+  private String partnerAName;
   private SalesOrder orderA;
   private SalesOrder orderBOne;
   private SalesOrder orderBTwo;
@@ -104,7 +110,8 @@ class SalesOrderObjectScopeIT extends AbstractIntegrationTest {
     creatorA = createUser(fixtureA, "Creator", "A", fixtureA.salesDepartment());
     userB = createUser(fixtureA, "User", "B", fixtureA.salesDepartment());
     outsiderC = createUser(fixtureA, "Outsider", "C", fixtureA.financeDepartment());
-    partnerAId = createPartner(tenantAId, userB.id(), "Partner A " + suffix);
+    partnerAName = "Alder & Finch Ltd " + suffix;
+    partnerAId = createPartner(tenantAId, userB.id(), partnerAName);
 
     orderA =
         createOrder(
@@ -204,6 +211,55 @@ class SalesOrderObjectScopeIT extends AbstractIntegrationTest {
         .andExpect(status().isOk());
     performAs(tenantBUser, get("/api/v1/sales/orders/{id}", orderA.getId()))
         .andExpect(status().isNotFound());
+  }
+
+  @Test
+  void listRowsIncludeCustomerAndExactQuantitiesWithoutEmbeddingLines() throws Exception {
+    grantRead(userB, DataScope.OWN);
+    TenantContext.setCurrentTenantId(tenantAId);
+    TenantContext.setCurrentUserId(userB.id());
+    var inactive = orderLine(orderBOne, "M", "40", SalesOrderLineStatus.PENDING);
+    inactive.setIsActive(false);
+    salesOrderLineRepository.saveAllAndFlush(
+        List.of(
+            orderLine(orderBOne, "M", "12.505", SalesOrderLineStatus.PENDING),
+            orderLine(orderBOne, "M", "7.495", SalesOrderLineStatus.PENDING),
+            orderLine(orderBOne, "KG", "1.125", SalesOrderLineStatus.PENDING),
+            orderLine(orderBOne, "M", "30", SalesOrderLineStatus.CANCELLED),
+            inactive));
+
+    performAs(userB, get("/api/v1/sales/orders?page=0&size=1&sort=orderNumber,asc"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.totalElements").value(2))
+        .andExpect(jsonPath("$.data.content[0].id").value(orderBOne.getId().toString()))
+        .andExpect(jsonPath("$.data.content[0].customerName").value(partnerAName))
+        .andExpect(jsonPath("$.data.content[0].lines").isEmpty())
+        .andExpect(jsonPath("$.data.content[0].quantityTotals.length()").value(2))
+        .andExpect(jsonPath("$.data.content[0].quantityTotals[0].unit").value("KG"))
+        .andExpect(jsonPath("$.data.content[0].quantityTotals[0].quantity").value("1.125"))
+        .andExpect(jsonPath("$.data.content[0].quantityTotals[1].unit").value("M"))
+        .andExpect(jsonPath("$.data.content[0].quantityTotals[1].quantity").value("20"));
+
+    performAs(userB, get("/api/v1/sales/orders/status/{status}", OrderStatus.DRAFT))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data[0].customerName").value(partnerAName))
+        .andExpect(jsonPath("$.data[0].quantityTotals[1].quantity").value("20"));
+    performAs(userB, get("/api/v1/sales/orders/status/{status}", OrderStatus.CONFIRMED))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data[0].quantityTotals").isEmpty());
+  }
+
+  private static SalesOrderLine orderLine(
+      SalesOrder order, String unit, String quantity, SalesOrderLineStatus status) {
+    return SalesOrderLine.builder()
+        .salesOrderId(order.getId())
+        .productId(UUID.randomUUID())
+        .productDesc("Cotton drill")
+        .requestedQty(new BigDecimal(quantity))
+        .unit(unit)
+        .currency("GBP")
+        .lineStatus(status)
+        .build();
   }
 
   @Test

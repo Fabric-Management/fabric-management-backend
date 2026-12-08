@@ -29,14 +29,20 @@ public class SalesOrderTotalsQuery {
     if (orderIds.isEmpty()) {
       return Map.of();
     }
-    Map<UUID, List<SalesOrderLine>> byOrder =
-        lines.findByTenantIdAndSalesOrderIdInAndIsActiveTrue(tenantId, orderIds).stream()
-            .collect(Collectors.groupingBy(SalesOrderLine::getSalesOrderId));
+    Map<UUID, List<SalesOrderLine>> byOrder = linesForOrders(tenantId, orderIds);
     return orderIds.stream()
         .distinct()
         .collect(
             Collectors.toMap(
                 Function.identity(),
                 id -> OrderCurrencyTotals.of(byOrder.getOrDefault(id, List.of()))));
+  }
+
+  Map<UUID, List<SalesOrderLine>> linesForOrders(UUID tenantId, Collection<UUID> orderIds) {
+    if (orderIds.isEmpty()) {
+      return Map.of();
+    }
+    return lines.findByTenantIdAndSalesOrderIdInAndIsActiveTrue(tenantId, orderIds).stream()
+        .collect(Collectors.groupingBy(SalesOrderLine::getSalesOrderId));
   }
 }
