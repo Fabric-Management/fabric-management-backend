@@ -133,8 +133,14 @@ public class DemoSeedPlanAgreement {
     orders.save(order);
   }
 
-  /** The representative's open authority at {@code contactId}, granted now when there is none. */
-  private ApprovalAuthority authority(
+  /**
+   * The representative's open authority at {@code contactId}, granted now when there is none. Also
+   * used by {@link DemoSeedPlanning}, which designates the same representative on an order that is
+   * still waiting to be sent for the customer's approval. Public, not package-visible, so a call
+   * through the bean's Spring proxy reaches the real object whatever class loader defined the
+   * proxy; the architecture tests keep every caller but the demo seeders out.
+   */
+  public ApprovalAuthority authority(
       UUID tenantId,
       UUID customerId,
       String representativeName,

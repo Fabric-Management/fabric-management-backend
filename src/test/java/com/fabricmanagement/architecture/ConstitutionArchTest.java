@@ -229,23 +229,51 @@ class ConstitutionArchTest {
 
   /**
    * PAYMENT-PLAN-16 S1: the demo seed agrees a payment plan with an approval recorded as demo data.
-   * Only the sales demo seeder may do that; no endpoint and no other class reaches it.
+   * Only the sales demo seeder may do that; no endpoint and no other class reaches it. The one
+   * other caller is {@code DemoSeedPlanning}, which takes the approver's authority from it and is
+   * itself reachable only by the seeder (see the next rule).
    */
   @Test
   void demoSeedPlanAgreementIsCalledOnlyByTheSalesDemoSeeder() {
     String agreement = "com.fabricmanagement.sales.salesorder.app.DemoSeedPlanAgreement";
+    String planning = "com.fabricmanagement.sales.salesorder.app.DemoSeedPlanning";
     String seeder = "com.fabricmanagement.common.infrastructure.bootstrap.SalesDemoSeeder";
     var violations = new TreeSet<String>();
     for (JavaClass source : allClasses) {
       if (source.getName().equals(agreement) || source.getName().equals(seeder)) continue;
+      boolean planningTakingAuthority = source.getName().equals(planning);
       for (var call : source.getMethodCallsFromSelf()) {
-        if (call.getTargetOwner().getName().equals(agreement)) {
+        if (call.getTargetOwner().getName().equals(agreement)
+            && !(planningTakingAuthority && call.getTarget().getName().equals("authority"))) {
           violations.add(call.getDescription());
         }
       }
     }
     assertThat(violations)
         .as("Only SalesDemoSeeder may agree a payment plan as demo data")
+        .isEmpty();
+  }
+
+  /**
+   * PAYMENT-PLAN-16 S1: the demo seed leaves a draft order as planning left it finished, without
+   * any planner acting. Only the sales demo seeder may do that; no endpoint and no other class
+   * reaches it.
+   */
+  @Test
+  void demoSeedPlanningIsCalledOnlyByTheSalesDemoSeeder() {
+    String planning = "com.fabricmanagement.sales.salesorder.app.DemoSeedPlanning";
+    String seeder = "com.fabricmanagement.common.infrastructure.bootstrap.SalesDemoSeeder";
+    var violations = new TreeSet<String>();
+    for (JavaClass source : allClasses) {
+      if (source.getName().equals(planning) || source.getName().equals(seeder)) continue;
+      for (var call : source.getMethodCallsFromSelf()) {
+        if (call.getTargetOwner().getName().equals(planning)) {
+          violations.add(call.getDescription());
+        }
+      }
+    }
+    assertThat(violations)
+        .as("Only SalesDemoSeeder may take a draft order through planning as demo data")
         .isEmpty();
   }
 

@@ -1,9 +1,11 @@
 package com.fabricmanagement.common.infrastructure.bootstrap;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -38,10 +40,13 @@ import com.fabricmanagement.platform.user.domain.SystemUser;
 import com.fabricmanagement.product.core.api.facade.ProductFacade;
 import com.fabricmanagement.product.core.dto.ProductDto;
 import com.fabricmanagement.sales.salesorder.app.DemoSeedPlanAgreement;
+import com.fabricmanagement.sales.salesorder.app.DemoSeedPlanning;
 import com.fabricmanagement.sales.salesorder.app.OrderCoverEnrolmentService;
 import com.fabricmanagement.sales.salesorder.app.SalesOrderAccessPolicy;
 import com.fabricmanagement.sales.salesorder.app.SalesOrderService;
 import com.fabricmanagement.sales.salesorder.app.ruleengine.SalesOrderRuleEngine;
+import com.fabricmanagement.sales.salesorder.domain.DeliveryTerm;
+import com.fabricmanagement.sales.salesorder.domain.IncotermsVersion;
 import com.fabricmanagement.sales.salesorder.domain.OrderStatus;
 import com.fabricmanagement.sales.salesorder.domain.SalesOrder;
 import com.fabricmanagement.sales.salesorder.domain.paymentplan.PaymentPlanInput;
@@ -79,6 +84,7 @@ class SalesDemoSeederTest {
   @Mock private ProductFacade productFacade;
   @Mock private SalesOrderService salesOrderService;
   @Mock private DemoSeedPlanAgreement planAgreement;
+  @Mock private DemoSeedPlanning planning;
   @Mock private ContactService contactService;
   @Mock private OrganizationContactAssignmentService contactAssignments;
   @Mock private BoardService boardService;
@@ -118,6 +124,7 @@ class SalesDemoSeederTest {
         productFacade,
         orders,
         planAgreement,
+        planning,
         contactService,
         contactAssignments,
         boardService,
@@ -235,6 +242,8 @@ class SalesDemoSeederTest {
         .extracting(request -> request.getLines().getFirst().getProductId())
         .containsExactly(wool.getId(), wool.getId(), polyester.getId());
     verify(salesOrderService, times(3)).confirmDemoSeedOrder(any());
+    // The confirmed demo never takes an order through planning; that is the planned seed's work.
+    verify(planning, never()).plan(any(), any(), any());
   }
 
   @Test
@@ -387,6 +396,94 @@ class SalesDemoSeederTest {
 
     verify(routingPools, never()).configure(any(), any(), any(), any());
     verify(salesOrderService, times(3)).confirmDemoSeedOrder(any());
+  }
+
+  @Test
+  void seedsTwoDraftsPlanningFinishedWhoseSendForApprovalNeedsAPaymentPlan() {
+    ProductDto wool = fiber();
+    ProductDto polyester = fiber();
+    when(productFacade.findCanonicalFiberProduct("WO")).thenReturn(Optional.of(wool));
+    when(productFacade.findCanonicalFiberProduct("PES")).thenReturn(Optional.of(polyester));
+    when(tradingPartnerService.searchByName(any(), any())).thenReturn(List.of(customer()));
+    Map<String, UUID> orders = new LinkedHashMap<>();
+    List<CreateSalesOrderRequest> requests = new java.util.ArrayList<>();
+    when(salesOrderService.createOrder(any(CreateSalesOrderRequest.class)))
+        .thenAnswer(
+            invocation -> {
+              CreateSalesOrderRequest request = invocation.getArgument(0);
+              requests.add(request);
+              UUID id = UUID.randomUUID();
+              orders.put(request.getCustomerReference(), id);
+              return SalesOrderDto.builder().id(id).build();
+            });
+
+    seeder.seedPlannedFor(TENANT_ID);
+
+    assertThat(requests)
+        .extracting(CreateSalesOrderRequest::getCustomerReference)
+        .containsExactly("SO-DEMO-EUR-002", "SO-DEMO-GFW-002");
+    assertThat(requests)
+        .extracting(request -> request.getLines().getFirst().getProductId())
+        .containsExactly(wool.getId(), polyester.getId());
+    // The delivery term is entered: the date planning proposes refers to it.
+    assertThat(requests)
+        .allSatisfy(
+            request -> {
+              assertThat(request.getDeliveryTerm()).isEqualTo(DeliveryTerm.FCA);
+              assertThat(request.getDeliveryPlace()).isEqualTo("Felixstowe");
+              assertThat(request.getIncotermsVersion()).isEqualTo(IncotermsVersion.INCOTERMS_2020);
+            });
+    // Europa has no plan at all; Global has a deposit that does not cover the order.
+    assertThat(requests.getFirst().getPaymentPlan()).isNull();
+    var line = requests.get(1).getLines().getFirst();
+    PaymentPlanInput.CurrencyInput deposit =
+        requests.get(1).getPaymentPlan().currencyGroups().getFirst();
+    assertThat(requests.get(1).getPaymentPlan().currencyGroups()).hasSize(1);
+    assertThat(deposit.currency()).isEqualTo("USD").isEqualTo(line.getCurrency());
+    assertThat(deposit.rows()).hasSize(1);
+    assertThat(deposit.rows().getFirst().amount())
+        .isPositive()
+        .isLessThan(line.getRequestedQty().multiply(line.getUnitPrice()));
+    // The customer's buyer is the approver, at the contact point put on the card.
+    verify(planning)
+        .plan(
+            orders.get("SO-DEMO-EUR-002"),
+            "Julia Becker",
+            contactPoints.get("julia.becker@europa-mode.example"));
+    verify(planning)
+        .plan(
+            orders.get("SO-DEMO-GFW-002"),
+            "Sarah Mitchell",
+            contactPoints.get("sarah.mitchell@global-fashion-wear.example"));
+    assertThat(contactPoints).hasSize(2);
+    // Nothing is confirmed or agreed, so no instalment, follow-up task or board is needed.
+    verify(salesOrderService, never()).confirmDemoSeedOrder(any());
+    verify(planAgreement, never()).agree(any(), any(), any());
+    verify(boardService, never()).createBoard(any());
+    verify(routingPools, never()).configure(any(), any(), any(), any());
+    assertThat(TenantContext.getCurrentUserId()).isNull();
+  }
+
+  @Test
+  void skipsThePlannedOrdersWhenTheSharedWoolOrPolyesterIsNotPublished() {
+    when(productFacade.findCanonicalFiberProduct(any())).thenReturn(Optional.empty());
+
+    seeder.seedPlannedFor(TENANT_ID);
+
+    verify(salesOrderService, never()).createOrder(any());
+    verify(planning, never()).plan(any(), any(), any());
+  }
+
+  @Test
+  void aFailureWhilePlanningEscapesSoTheOwnTransactionRollsBackAndTheCallerIsRestored() {
+    stubOrders();
+    doThrow(new IllegalStateException("planning failed")).when(planning).plan(any(), any(), any());
+
+    assertThatThrownBy(() -> seeder.seedPlannedFor(TENANT_ID))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("planning failed");
+
+    assertThat(TenantContext.getCurrentUserId()).isNull();
   }
 
   private void stubOrders() {

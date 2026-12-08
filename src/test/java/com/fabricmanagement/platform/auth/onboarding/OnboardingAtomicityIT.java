@@ -162,13 +162,14 @@ class OnboardingAtomicityIT extends AbstractFabricAppIntegrationTest {
                 tenantId))
         .isEqualTo("COMPLETED");
 
-    // The sales demo orders run after the signup commits, when the demo customers are visible.
+    // The sales demo orders run after the signup commits, when the demo customers are visible:
+    // three confirmed orders and two drafts that planning finished.
     assertThat(
             systemJdbc.queryForObject(
                 "SELECT count(*) FROM sales_ord.sales_order"
                     + " WHERE tenant_id = ? AND customer_reference LIKE 'SO-DEMO-%'",
                 Long.class, tenantId))
-        .isEqualTo(3L);
+        .isEqualTo(5L);
   }
 
   /**
