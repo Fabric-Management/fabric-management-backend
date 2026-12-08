@@ -31,6 +31,10 @@ public class SalesOrderDto {
   private Long version;
   private UUID tradingPartnerId;
   private TradingPartnerDto tradingPartner;
+
+  @Schema(description = "Trading partner display name on order lists")
+  private String customerName;
+
   private String orderNumber;
   private String customerReference;
   private OrderType orderType;
@@ -93,6 +97,13 @@ public class SalesOrderDto {
   /** Lines without an agreed price; they are not part of {@link #totals}. */
   @Schema(requiredMode = Schema.RequiredMode.REQUIRED)
   private int unpricedLineCount;
+
+  @Schema(
+      nullable = true,
+      description =
+          "Ordered quantities from active, non-cancelled lines grouped by sales unit on lists."
+              + " Empty when no lines count, null when unavailable.")
+  private List<SalesOrderQuantityTotalDto> quantityTotals;
 
   private String shippingAddress;
   private String billingAddress;

@@ -23,16 +23,20 @@ import com.fabricmanagement.sales.salesorder.dto.CreateSalesOrderRequest;
 import com.fabricmanagement.sales.salesorder.dto.SalesOrderDto;
 import com.fabricmanagement.sales.salesorder.dto.SalesOrderLineRequest;
 import com.fabricmanagement.sales.salesorder.dto.SalesOrderLineResponse;
+import com.fabricmanagement.sales.salesorder.dto.SalesOrderQuantityTotalDto;
 import com.fabricmanagement.sales.salesorder.infra.repository.SalesOrderLineRepository;
 import com.fabricmanagement.sales.salesorder.infra.repository.SalesOrderRepository;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -422,9 +426,7 @@ public class SalesOrderService {
     Page<SalesOrder> page =
         orderRepository.findAll(
             accessPolicy.readRestriction(tenantId, currentUserId).and(active()), pageable);
-    Map<UUID, OrderCurrencyTotals> totals =
-        totalsQuery.forOrders(tenantId, page.map(SalesOrder::getId).getContent());
-    return page.map(order -> SalesOrderDto.from(order, totals.get(order.getId())));
+    return page.map(listItemMapper(tenantId, page.getContent()));
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -829,11 +831,50 @@ public class SalesOrderService {
   }
 
   private List<SalesOrderDto> summaries(List<SalesOrder> orders) {
-    Map<UUID, OrderCurrencyTotals> totals =
-        totalsQuery.forOrders(
-            TenantContext.requireTenantId(), orders.stream().map(SalesOrder::getId).toList());
-    return orders.stream()
-        .map(order -> SalesOrderDto.from(order, totals.get(order.getId())))
+    return orders.stream().map(listItemMapper(TenantContext.requireTenantId(), orders)).toList();
+  }
+
+  private Function<SalesOrder, SalesOrderDto> listItemMapper(
+      UUID tenantId, List<SalesOrder> orders) {
+    Map<UUID, List<SalesOrderLine>> linesByOrder =
+        totalsQuery.linesForOrders(tenantId, orders.stream().map(SalesOrder::getId).toList());
+    Map<UUID, String> customerNames =
+        partnerResolver.resolveDisplayNames(
+            tenantId, orders.stream().map(SalesOrder::getTradingPartnerId).distinct().toList());
+    return order -> {
+      var lines = linesByOrder.getOrDefault(order.getId(), List.of());
+      var item = SalesOrderDto.from(order, OrderCurrencyTotals.of(lines));
+      item.setCustomerName(customerNames.get(order.getTradingPartnerId()));
+      item.setQuantityTotals(quantityTotals(lines));
+      return item;
+    };
+  }
+
+  /**
+   * Use the agreed order quantities without adding across units or treating missing data as zero.
+   */
+  private static List<SalesOrderQuantityTotalDto> quantityTotals(List<SalesOrderLine> lines) {
+    Map<String, BigDecimal> quantities = new TreeMap<>();
+    for (SalesOrderLine line : lines) {
+      if (line.getLineStatus() == SalesOrderLineStatus.CANCELLED) continue;
+      String unit = blankToNull(line.getUnit());
+      if (unit == null) return null;
+      unit = unit.toUpperCase(Locale.ROOT);
+      BigDecimal quantity = line.getRequestedQty();
+      if (quantity == null) {
+        quantities.put(unit, null);
+      } else if (quantities.getOrDefault(unit, BigDecimal.ZERO) != null) {
+        quantities.merge(unit, quantity, BigDecimal::add);
+      }
+    }
+    return quantities.entrySet().stream()
+        .map(
+            entry ->
+                new SalesOrderQuantityTotalDto(
+                    entry.getKey(),
+                    entry.getValue() == null
+                        ? null
+                        : entry.getValue().stripTrailingZeros().toPlainString()))
         .toList();
   }
 
