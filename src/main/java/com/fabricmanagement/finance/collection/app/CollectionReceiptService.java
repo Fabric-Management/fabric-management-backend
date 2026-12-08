@@ -49,11 +49,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Saves one receipt with its distribution in one operation (PAYMENT-PLAN-16, COL-D-074, COL-D-076).
- * Every line creates one payment of the debtor, as {@code receiveForCustomer} does, and every
- * allocation goes through the shared posting step, so each guard of a single match holds here too.
- * A cheque line records one cheque through the cheque receipt path, with the PAYMENT-PLAN-8 rules
- * (S3). Any refusal leaves no receipt, number, payment, cheque or match: the whole save is one
- * transaction.
+ * Every money line creates one payment of the debtor and every allocation goes through the shared
+ * posting step, so each guard of a single match holds here too. It is the only way to record what a
+ * customer hands over: the single-entry commands are retired (PAYMENT-PLAN-16 S4). A cheque line
+ * records one cheque through the cheque receipt path, with the PAYMENT-PLAN-8 rules (S3). Any
+ * refusal leaves no receipt, number, payment, cheque or match: the whole save is one transaction.
  */
 @Service
 @RequiredArgsConstructor

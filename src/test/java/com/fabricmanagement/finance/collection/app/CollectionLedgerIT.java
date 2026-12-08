@@ -1056,31 +1056,6 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
               assertThat(item.receiptId()).isEqualTo(first.receiptId());
               assertThat(item.receiptNumber()).isEqualTo("RCT-2026-000001");
             });
-    UUID legacy =
-        in(
-            tenant,
-            () ->
-                cheques
-                    .receive(
-                        new CollectionRequests.ReceiveCheque(
-                            UUID.randomUUID(),
-                            partner,
-                            "GBP",
-                            new BigDecimal("1000"),
-                            date,
-                            firstDue,
-                            "NORTHBANK-LEGACY",
-                            "Signed instrument scan",
-                            now,
-                            "Cheque handed to finance",
-                            List.of(),
-                            DrawerKind.OWN,
-                            null,
-                            null),
-                        actor)
-                    .getResourceId());
-    assertThat(in(tenant, () -> queries.cheque(legacy, actor)).receiptId()).isNull();
-
     var page =
         in(tenant, () -> receiptQueries.list(actor, partner, null, null, PageRequest.of(0, 1)));
     assertThat(page.getTotalElements()).isEqualTo(2);
@@ -1310,15 +1285,24 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
       UUID operation,
       List<CollectionRequests.Version> versions,
       CollectionReceiptDtos.SaveLine... lines) {
+    return handedOver(operation, partner, "Received from Northbridge Cloth", versions, lines);
+  }
+
+  private CollectionReceiptDtos.SaveRequest handedOver(
+      UUID operation,
+      UUID customer,
+      String reason,
+      List<CollectionRequests.Version> versions,
+      CollectionReceiptDtos.SaveLine... lines) {
     return new CollectionReceiptDtos.SaveRequest(
         operation,
-        partner,
+        customer,
         PayerKind.DEBTOR,
         null,
         null,
         date,
         now,
-        "Received from Northbridge Cloth",
+        reason,
         "Cheque paying-in slip",
         versions,
         List.of(lines));
@@ -1360,10 +1344,9 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
   @Test
   void receiptReplayCreatesExactlyOnePaymentAndReopensTheSameLedgerWithoutBrowserState() {
     var body = receipt(UUID.randomUUID(), "1000.00", 0L);
-    var first = in(tenant, () -> posting.receive(obligation, body, actor));
-    var replay = in(tenant, () -> posting.receive(obligation, body, actor));
-    assertThat(replay.getId()).isEqualTo(first.getId());
-    assertThat(replay.getPaymentId()).isEqualTo(first.getPaymentId());
+    var first = in(tenant, () -> receipts.save(body, actor));
+    var replay = in(tenant, () -> receipts.save(body, actor));
+    assertThat(replay).isEqualTo(first);
     assertThat(
             in(
                 tenant,
@@ -1375,16 +1358,15 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
     var detail = in(tenant, () -> queries.detail(obligation, actor, PageRequest.of(0, 20)));
     assertThat(new BigDecimal(detail.obligation().recordedOutstandingAmount()))
         .isEqualByComparingTo("3284.00");
-    assertThat(detail.matches().getContent().getFirst().paymentId())
-        .isEqualTo(first.getPaymentId());
+    assertThat(detail.matches().getContent().getFirst().paymentId()).isEqualTo(paymentOf(first));
   }
 
   @Test
   void concurrentNewReceiptsCannotBothSpendTheSameObligationBalance() throws Exception {
     var results =
         race(
-            () -> posting.receive(obligation, receipt(UUID.randomUUID(), "3000.00", 0L), actor),
-            () -> posting.receive(obligation, receipt(UUID.randomUUID(), "3000.00", 0L), actor));
+            () -> receipts.save(receipt(UUID.randomUUID(), "3000.00", 0L), actor),
+            () -> receipts.save(receipt(UUID.randomUUID(), "3000.00", 0L), actor));
     assertThat(results.stream().filter(Boolean::booleanValue).count()).isEqualTo(1);
     assertThat(
             in(
@@ -1452,10 +1434,7 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
         .when(commands)
         .record(eq(operation), any(), any(), any(), any(), anyLong(), any(), anyList());
     assertThatThrownBy(
-            () ->
-                in(
-                    tenant,
-                    () -> posting.receive(obligation, receipt(operation, "1000.00", 0L), actor)))
+            () -> in(tenant, () -> receipts.save(receipt(operation, "1000.00", 0L), actor)))
         .isInstanceOf(IllegalStateException.class);
     assertThat(
             in(
@@ -1642,13 +1621,10 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
 
   @Test
   void voidingAMatchedPaymentIsRefusedAndItsReversalReleasesTheBalanceWithNoEventDelivery() {
-    var receipt =
-        in(
-            tenant,
-            () -> posting.receive(obligation, receipt(UUID.randomUUID(), "1000.00", 0L), actor));
+    UUID payment = countedTransfer("1000.00");
     // Review-3 Y3/O1: a matched payment is never voided in place; it is reversed on a dated
     // posting.
-    assertThatThrownBy(() -> in(tenant, () -> payments.voidPayment(receipt.getPaymentId())))
+    assertThatThrownBy(() -> in(tenant, () -> payments.voidPayment(payment)))
         .isInstanceOfSatisfying(
             PaymentReversalException.class,
             e -> assertThat(e.getErrorCode()).isEqualTo("PAYMENT_VOID_HAS_MATCHES"));
@@ -1657,48 +1633,39 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
         tenant,
         () ->
             payments.reverse(
-                receipt.getPaymentId(),
-                new ReversePaymentRequest(date, "Receipt entered twice", null),
-                actor));
+                payment, new ReversePaymentRequest(date, "Receipt entered twice", null), actor));
     // DomainEventPublisher is mocked, so no listener can make this read pass accidentally.
     assertThat(in(tenant, () -> posting.settled(obligation))).isEqualByComparingTo("0");
   }
 
   @Test
-  void closedPeriodRefusesFinancialPostingButNotPhysicalChequeReceipt() {
+  void closedPeriodRefusesAReceiptOfMoneyAndAReceiptOfACheque() {
     doThrow(new ClosedFinancialPeriodException(date, YearMonth.from(date)))
         .when(periods)
         .assertPostingAllowed(tenant, date);
     assertThatThrownBy(
-            () ->
-                in(
-                    tenant,
-                    () ->
-                        posting.receive(
-                            obligation, receipt(UUID.randomUUID(), "1000.00", 0L), actor)))
+            () -> in(tenant, () -> receipts.save(receipt(UUID.randomUUID(), "1000.00", 0L), actor)))
         .isInstanceOf(ClosedFinancialPeriodException.class);
     chequeSource();
-    assertThat(receiveCheque()).isNotNull();
+    // PAYMENT-PLAN-16 A18: a receipt dated in a closed period is refused whole, a cheque included.
+    assertThatThrownBy(this::receiveCheque).isInstanceOf(ClosedFinancialPeriodException.class);
+    assertThat(tenantRowCount("collection_cheque")).isZero();
   }
 
   @Test
   void invoiceAllocationAndPlanMatchPointAtOnePaymentAndDeallocationDoesNotEraseItsCash() {
     UUID invoice = invoice("1000.00");
-    var received =
-        in(
-            tenant,
-            () -> posting.receive(obligation, receipt(UUID.randomUUID(), "1000.00", 0L), actor));
+    UUID payment = countedTransfer("1000.00");
     var allocation =
         in(
             tenant,
             () ->
                 payments.allocatePayment(
-                    received.getPaymentId(),
-                    new CreateAllocationRequest(invoice, new BigDecimal("1000.00"))));
+                    payment, new CreateAllocationRequest(invoice, new BigDecimal("1000.00"))));
     in(
         tenant,
         () -> {
-          payments.deallocatePayment(received.getPaymentId(), allocation.id());
+          payments.deallocatePayment(payment, allocation.id());
           return null;
         });
     assertThat(in(tenant, () -> posting.settled(obligation))).isEqualByComparingTo("1000.00");
@@ -1780,10 +1747,7 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
         .isInstanceOf(NotFoundException.class);
     assertThatThrownBy(
             () ->
-                in(
-                    otherTenant,
-                    () ->
-                        posting.receive(obligation, receipt(UUID.randomUUID(), "1.00", 0L), actor)))
+                in(otherTenant, () -> receipts.save(receipt(UUID.randomUUID(), "1.00", 0L), actor)))
         .isInstanceOf(NotFoundException.class);
   }
 
@@ -1857,10 +1821,8 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
 
   @Test
   void anIdempotencyReceiptCannotBeRewrittenAfterCommit() {
-    var recorded =
-        in(
-            tenant,
-            () -> posting.receive(obligation, receipt(UUID.randomUUID(), "1000.00", 0L), actor));
+    UUID operation = UUID.randomUUID();
+    in(tenant, () -> receipts.save(receipt(operation, "1000.00", 0L), actor));
     assertThatThrownBy(
             () ->
                 in(
@@ -1868,8 +1830,9 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
                     () -> {
                       jdbc.update(
                           "UPDATE finance.collection_command_receipt SET request_hash='tampered'"
-                              + " WHERE id=?",
-                          recorded.getId());
+                              + " WHERE tenant_id=? AND operation_id=?",
+                          tenant,
+                          operation);
                       return null;
                     }))
         .isInstanceOf(org.springframework.dao.DataAccessException.class);
@@ -1877,11 +1840,11 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
 
   @Test
   void aRecordedMatchCanOnlyBeReversedOnceAndNeverRewritten() {
-    var recorded =
-        in(
-            tenant,
-            () -> posting.receive(obligation, receipt(UUID.randomUUID(), "1000.00", 0L), actor));
-    UUID match = recorded.getMatchIds().getFirst();
+    UUID payment = countedTransfer("1000.00");
+    UUID match =
+        in(tenant, () -> matches.findByTenantIdAndPaymentIdAndReversedAtIsNull(tenant, payment))
+            .getFirst()
+            .getId();
     // The amount, the payment and the obligation are what the evidence says; none can move.
     for (String rewrite :
         List.of(
@@ -1967,25 +1930,7 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
           projection.synchronize(order);
           return null;
         });
-    long version = version();
-    var second =
-        new CollectionRequests.ReceiveCheque(
-            UUID.randomUUID(),
-            partner,
-            "GBP",
-            new BigDecimal("284.00"),
-            date,
-            date.plusMonths(3),
-            "NORTHBANK-REPLACEMENT-" + order,
-            "Signed instrument scan",
-            now,
-            "Buyer replaced the refunded part with a cheque",
-            List.of(
-                new CollectionRequests.Application(obligation, version, new BigDecimal("284.00"))),
-            com.fabricmanagement.finance.collection.domain.CollectionTypes.DrawerKind.OWN,
-            null,
-            null);
-    assertThat(in(tenant, () -> cheques.receive(second, actor).getResourceId())).isNotNull();
+    assertThat(receiveCheque("284.00", "284.00")).isNotNull();
   }
 
   // ---- PAYMENT-PLAN-9 S1: application history -------------------------------------------------
@@ -2100,14 +2045,10 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
             () ->
                 in(
                     tenant,
-                    () ->
-                        posting.receive(
-                            obligation, receipt(UUID.randomUUID(), "3000.01", version), actor)))
+                    () -> receipts.save(receipt(UUID.randomUUID(), "3000.01", version), actor)))
         .isInstanceOf(CollectionRuleException.class)
         .hasMessageContaining("have not cleared");
-    in(
-        tenant,
-        () -> posting.receive(obligation, receipt(UUID.randomUUID(), "3000.00", version), actor));
+    in(tenant, () -> receipts.save(receipt(UUID.randomUUID(), "3000.00", version), actor));
     assertThat(in(tenant, () -> posting.settled(obligation))).isEqualByComparingTo("3000.00");
   }
 
@@ -2794,12 +2735,11 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
   @Test
   void aLostOrderlessReceiptResponseRetriedReturnsTheOriginalPaymentOnly() {
     UUID operation = UUID.randomUUID();
-    var body = customerReceiptRequest(operation, "10000.00");
-    var first = in(tenant, () -> posting.receiveForCustomer(body, actor));
-    var retry = in(tenant, () -> posting.receiveForCustomer(body, actor));
+    var body = waitingTransfer(partner, operation, "10000.00");
+    var first = in(tenant, () -> receipts.save(body, actor));
+    var retry = in(tenant, () -> receipts.save(body, actor));
     // D16: one payment, the original result.
-    assertThat(retry.getId()).isEqualTo(first.getId());
-    assertThat(retry.getPaymentId()).isEqualTo(first.getPaymentId());
+    assertThat(retry).isEqualTo(first);
     assertThat(
             in(
                 tenant,
@@ -2812,9 +2752,7 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
             () ->
                 in(
                     tenant,
-                    () ->
-                        posting.receiveForCustomer(
-                            customerReceiptRequest(operation, "9000.00"), actor)))
+                    () -> receipts.save(waitingTransfer(partner, operation, "9000.00"), actor)))
         .isInstanceOf(CollectionRuleException.class)
         .hasFieldOrPropertyWithValue("errorCode", "COLLECTION_OPERATION_REUSED");
   }
@@ -2937,23 +2875,19 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
   }
 
   private UUID customerReceipt(UUID operation, String amount) {
-    return in(
-            tenant,
-            () -> posting.receiveForCustomer(customerReceiptRequest(operation, amount), actor))
-        .getPaymentId();
+    return paymentOf(
+        in(tenant, () -> receipts.save(waitingTransfer(partner, operation, amount), actor)));
   }
 
-  private CollectionRequests.CustomerReceipt customerReceiptRequest(UUID operation, String amount) {
-    return new CollectionRequests.CustomerReceipt(
+  /** Money received without an order: recorded and left unallocated. */
+  private CollectionReceiptDtos.SaveRequest waitingTransfer(
+      UUID customer, UUID operation, String amount) {
+    return handedOver(
         operation,
-        partner,
-        "GBP",
-        new BigDecimal(amount),
-        Method.BANK_TRANSFER,
-        date,
-        now,
-        "NORTHBANK-TRANSFER-77",
-        "Northbridge Cloth paid ahead of its first order");
+        customer,
+        "Northbridge Cloth paid ahead of its first order",
+        List.of(),
+        transferLine(amount, List.of()));
   }
 
   /** The customer's GBP lines, or null when it has nothing available in GBP. */
@@ -3018,23 +2952,8 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
 
   @Test
   void anEndorsedChequeHeldForAnUnknownCustomerIsRefused() {
-    var request =
-        new CollectionRequests.ReceiveCheque(
-            UUID.randomUUID(),
-            UUID.randomUUID(),
-            "GBP",
-            new BigDecimal("6000.00"),
-            date,
-            date.plusMonths(3),
-            "NORTHBANK-ENDORSED",
-            "Signed instrument scan",
-            now,
-            "Kept for the buyer's future purchases",
-            List.of(),
-            com.fabricmanagement.finance.collection.domain.CollectionTypes.DrawerKind.ENDORSED,
-            null,
-            "Harrowgate Mills Ltd");
-    assertThatThrownBy(() -> in(tenant, () -> cheques.receive(request, actor)))
+    var request = endorsedChequeFrom(UUID.randomUUID());
+    assertThatThrownBy(() -> in(tenant, () -> receipts.save(request, actor)))
         .isInstanceOf(CollectionRuleException.class)
         .hasFieldOrPropertyWithValue("errorCode", "COLLECTION_PARTNER_NOT_FOUND");
     assertThat(
@@ -3093,14 +3012,14 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
                   in(
                       tenant,
                       () ->
-                          posting.receiveForCustomer(
-                              customerReceiptFrom(partnerId, UUID.randomUUID()), actor)))
+                          receipts.save(
+                              waitingTransfer(partnerId, UUID.randomUUID(), "2500.00"), actor)))
           .isInstanceOf(
               com.fabricmanagement.finance.collection.domain.exception.CollectionRuleException
                   .class)
           .hasFieldOrPropertyWithValue("errorCode", code);
       assertThatThrownBy(
-              () -> in(tenant, () -> cheques.receive(endorsedChequeFrom(partnerId), actor)))
+              () -> in(tenant, () -> receipts.save(endorsedChequeFrom(partnerId), actor)))
           .isInstanceOf(
               com.fabricmanagement.finance.collection.domain.exception.CollectionRuleException
                   .class)
@@ -3118,7 +3037,7 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
     assertThat(
             jdbc.queryForObject(
                 "SELECT count(*) FROM finance.collection_command_receipt WHERE tenant_id=?"
-                    + " AND resource_type='PAYMENT'",
+                    + " AND resource_type='RECEIPT'",
                 Long.class,
                 tenant))
         .isZero();
@@ -3130,70 +3049,32 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
         .isEqualTo(removed);
     // A customer on hold may still pay an old debt.
     assertThat(
-            in(
+            paymentOf(
+                in(
                     tenant,
                     () ->
-                        posting.receiveForCustomer(
-                            customerReceiptFrom(onHold, UUID.randomUUID()), actor))
-                .getPaymentId())
+                        receipts.save(
+                            waitingTransfer(onHold, UUID.randomUUID(), "2500.00"), actor))))
         .isNotNull();
   }
 
-  private CollectionRequests.CustomerReceipt customerReceiptFrom(UUID partnerId, UUID operation) {
-    return new CollectionRequests.CustomerReceipt(
-        operation,
-        partnerId,
-        "GBP",
-        new BigDecimal("2500.00"),
-        Method.BANK_TRANSFER,
-        date,
-        now,
-        "NORTHBANK-TRANSFER-88",
-        "Paid without an order");
-  }
-
-  private CollectionRequests.ReceiveCheque endorsedChequeFrom(UUID partnerId) {
-    return new CollectionRequests.ReceiveCheque(
+  private CollectionReceiptDtos.SaveRequest endorsedChequeFrom(UUID partnerId) {
+    return handedOver(
         UUID.randomUUID(),
         partnerId,
-        "GBP",
-        new BigDecimal("1500.00"),
-        date,
-        date.plusMonths(2),
-        "NORTHBANK-" + UUID.randomUUID().toString().substring(0, 8),
-        "Signed instrument scan",
-        now,
         "Kept for future purchases",
         List.of(),
-        com.fabricmanagement.finance.collection.domain.CollectionTypes.DrawerKind.ENDORSED,
-        null,
-        "Harrowgate Mills Ltd");
+        chequeLine(chequeKey(), "1500.00", List.of(), DrawerKind.ENDORSED, "Harrowgate Mills Ltd"));
   }
 
   private UUID receiveUnlinked(String amount) {
-    return in(
-        tenant,
-        () ->
-            cheques
-                .receive(
-                    new CollectionRequests.ReceiveCheque(
-                        UUID.randomUUID(),
-                        partner,
-                        "GBP",
-                        new BigDecimal(amount),
-                        date,
-                        date.plusMonths(3),
-                        "NORTHBANK-" + UUID.randomUUID().toString().substring(0, 8),
-                        "Signed instrument scan",
-                        now,
-                        "Kept for the buyer's future purchases",
-                        List.of(),
-                        com.fabricmanagement.finance.collection.domain.CollectionTypes.DrawerKind
-                            .OWN,
-                        null,
-                        null),
-                    actor)
-                .getResourceId());
+    return receiveCheque(
+        actor, List.of(), chequeLine(chequeKey(), amount, List.of(), DrawerKind.OWN, null));
+  }
+
+  /** A cheque number nobody used before: the same one twice would only warn, never refuse. */
+  private static String chequeKey() {
+    return UUID.randomUUID().toString().substring(0, 8);
   }
 
   private CollectionRequests.Transition unlinked(UUID cheque, ChequeAction action) {
@@ -3298,32 +3179,15 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
 
   /** Received by {@code user}, who therefore is the cheque's creator (R6). */
   private UUID receiveChequeAs(UUID user, String amount, String applied) {
-    long version = version();
-    return asUser(
+    return receiveCheque(
         user,
-        () ->
-            cheques
-                .receive(
-                    new CollectionRequests.ReceiveCheque(
-                        UUID.randomUUID(),
-                        partner,
-                        "GBP",
-                        new BigDecimal(amount),
-                        date,
-                        date.plusMonths(3),
-                        "NORTHBANK-" + UUID.randomUUID().toString().substring(0, 8),
-                        "Signed instrument scan",
-                        now,
-                        "Buyer handed cheque to finance",
-                        List.of(
-                            new CollectionRequests.Application(
-                                obligation, version, new BigDecimal(applied))),
-                        com.fabricmanagement.finance.collection.domain.CollectionTypes.DrawerKind
-                            .OWN,
-                        null,
-                        null),
-                    user)
-                .getResourceId());
+        List.of(new CollectionRequests.Version(obligation, version())),
+        chequeLine(
+            chequeKey(),
+            amount,
+            List.of(chequeApplication(obligation, applied)),
+            DrawerKind.OWN,
+            null));
   }
 
   private void chequeSource() {
@@ -3339,32 +3203,16 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
   }
 
   private UUID receiveCheque() {
-    long version = version();
-    return in(
-        tenant,
-        () ->
-            cheques
-                .receive(
-                    new CollectionRequests.ReceiveCheque(
-                        UUID.randomUUID(),
-                        partner,
-                        "GBP",
-                        new BigDecimal("4284.00"),
-                        date,
-                        date.plusMonths(3),
-                        "NORTHBANK-" + order,
-                        "Signed instrument scan",
-                        now,
-                        "Buyer handed cheque to finance",
-                        List.of(
-                            new CollectionRequests.Application(
-                                obligation, version, new BigDecimal("4284.00"))),
-                        com.fabricmanagement.finance.collection.domain.CollectionTypes.DrawerKind
-                            .OWN,
-                        null,
-                        null),
-                    actor)
-                .getResourceId());
+    return receiveCheque("4284.00", "4284.00");
+  }
+
+  /** One cheque on a receipt of its own; the only way a cheque is recorded. */
+  private UUID receiveCheque(
+      UUID user, List<CollectionRequests.Version> versions, CollectionReceiptDtos.SaveLine line) {
+    return asUser(user, () -> receipts.save(chequeReceipt(UUID.randomUUID(), versions, line), user))
+        .lines()
+        .getFirst()
+        .chequeId();
   }
 
   private Agreement agreement(Method method) {
@@ -3492,17 +3340,44 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
         () -> obligations.findByTenantIdAndId(tenant, obligation).orElseThrow().getVersion());
   }
 
-  private CollectionRequests.Receipt receipt(UUID operation, String amount, Long version) {
-    return new CollectionRequests.Receipt(
+  /** One transfer counted in full against the instalment, in one save. */
+  private CollectionReceiptDtos.SaveRequest receipt(UUID operation, String amount, Long version) {
+    return handedOver(
         operation,
-        version,
+        partner,
+        "Bank credit verified",
+        List.of(new CollectionRequests.Version(obligation, version)),
+        transferLine(
+            amount,
+            List.of(
+                new CollectionReceiptDtos.SaveAllocation(
+                    obligation, new BigDecimal(amount), true))));
+  }
+
+  /** The first transfer counted against the instalment; returns its payment. */
+  private UUID countedTransfer(String amount) {
+    return paymentOf(
+        in(tenant, () -> receipts.save(receipt(UUID.randomUUID(), amount, 0L), actor)));
+  }
+
+  private static UUID paymentOf(CollectionReceiptDtos.Outcome saved) {
+    return saved.lines().getFirst().paymentId();
+  }
+
+  private static CollectionReceiptDtos.SaveLine transferLine(
+      String amount, List<CollectionReceiptDtos.SaveAllocation> counted) {
+    return new CollectionReceiptDtos.SaveLine(
+        "transfer-1",
         Method.BANK_TRANSFER,
         new BigDecimal(amount),
-        date,
-        now,
+        "GBP",
         "NORTHBANK-TRANSFER-42",
-        "Bank credit verified",
-        true);
+        null,
+        null,
+        null,
+        null,
+        null,
+        counted);
   }
 
   private CollectionRequests.Match match(UUID payment, String amount, Long version) {
@@ -4022,33 +3897,14 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
                     "Oliver Hartley",
                     com.fabricmanagement.platform.tradingpartner.domain.ChequeDrawerType
                         .INDIVIDUAL));
-    long version = version();
     UUID cheque =
-        in(
-            tenant,
-            () ->
-                cheques
-                    .receive(
-                        new CollectionRequests.ReceiveCheque(
-                            UUID.randomUUID(),
-                            partner,
-                            "GBP",
-                            new BigDecimal("4284.00"),
-                            date,
-                            date.plusMonths(3),
-                            "NORTHBANK-" + order,
-                            "Signed instrument scan",
-                            now,
-                            "Partner handed over a personal cheque",
-                            List.of(
-                                new CollectionRequests.Application(
-                                    obligation, version, new BigDecimal("4284.00"))),
-                            com.fabricmanagement.finance.collection.domain.CollectionTypes
-                                .DrawerKind.OWN,
-                            added.drawer().id(),
-                            null),
-                        actor)
-                    .getResourceId());
+        receiveCheque(
+            actor,
+            List.of(new CollectionRequests.Version(obligation, version())),
+            drawnBy(
+                DrawerKind.OWN,
+                added.drawer().id(),
+                List.of(chequeApplication(obligation, "4284.00"))));
     in(
         tenant,
         () -> {
@@ -4281,11 +4137,8 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
                 tracking,
                 tenant));
     var endorsed = endorsedChequeFrom(partner);
-    var saved = in(tenant, () -> cheques.receive(endorsed, actor));
-    var stored =
-        in(
-            tenant,
-            () -> instruments.findByTenantIdAndId(tenant, saved.getResourceId()).orElseThrow());
+    UUID saved = in(tenant, () -> receipts.save(endorsed, actor)).lines().getFirst().chequeId();
+    var stored = in(tenant, () -> instruments.findByTenantIdAndId(tenant, saved).orElseThrow());
     assertThat(stored.getDrawerKind().name()).isEqualTo("ENDORSED");
     assertThat(stored.getDrawerName()).isEqualTo("Harrowgate Mills Ltd");
     assertThat(stored.getDrawerId()).isNull();
@@ -4298,42 +4151,13 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
                     "Oliver Hartley",
                     com.fabricmanagement.platform.tradingpartner.domain.ChequeDrawerType
                         .INDIVIDUAL));
-    var wrongDrawer =
-        new CollectionRequests.ReceiveCheque(
-            UUID.randomUUID(),
-            partner,
-            "GBP",
-            endorsed.amount(),
-            endorsed.receivedOn(),
-            endorsed.dueOn(),
-            "NORTHBANK-FOREIGN",
-            endorsed.evidence(),
-            endorsed.occurredAt(),
-            endorsed.reason(),
-            List.of(),
-            com.fabricmanagement.finance.collection.domain.CollectionTypes.DrawerKind.OWN,
-            foreign.drawer().id(),
-            null);
-    assertThatThrownBy(() -> in(tenant, () -> cheques.receive(wrongDrawer, actor)))
+    assertThatThrownBy(
+            () ->
+                receiveCheque(
+                    actor, List.of(), drawnBy(DrawerKind.OWN, foreign.drawer().id(), List.of())))
         .hasFieldOrPropertyWithValue("errorCode", "CHEQUE_DRAWER_INVALID");
-    var missingKind =
-        new CollectionRequests.ReceiveCheque(
-            UUID.randomUUID(),
-            partner,
-            "GBP",
-            endorsed.amount(),
-            endorsed.receivedOn(),
-            endorsed.dueOn(),
-            "NORTHBANK-UNKNOWN",
-            endorsed.evidence(),
-            endorsed.occurredAt(),
-            endorsed.reason(),
-            List.of(),
-            null,
-            null,
-            null);
-    assertThatThrownBy(() -> in(tenant, () -> cheques.receive(missingKind, actor)))
-        .hasFieldOrPropertyWithValue("errorCode", "CHEQUE_DRAWER_KIND_REQUIRED");
+    assertThatThrownBy(() -> receiveCheque(actor, List.of(), drawnBy(null, null, List.of())))
+        .hasFieldOrPropertyWithValue("errorCode", "RECEIPT_LINE_FIELDS_INVALID");
     assertThat(
             jdbc.queryForObject(
                 "SELECT count(*) FROM finance.collection_cheque WHERE tenant_id = ?",
@@ -4342,22 +4166,24 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
         .isEqualTo(1);
   }
 
-  private record LegacyCommand(String action, UUID target, Object body) {}
+  /** A cheque whose drawer is chosen from the customer's list, or left without a kind. */
+  private CollectionReceiptDtos.SaveLine drawnBy(
+      DrawerKind kind, UUID drawer, List<CollectionReceiptDtos.SaveAllocation> applied) {
+    return new CollectionReceiptDtos.SaveLine(
+        "cheque-1",
+        Method.CHEQUE,
+        new BigDecimal("4284.00"),
+        "GBP",
+        "NORTHBANK-" + order,
+        null,
+        date.plusMonths(3),
+        kind,
+        drawer,
+        null,
+        applied);
+  }
 
-  private record LegacyChequeReceipt(
-      UUID operationId,
-      UUID partnerId,
-      String currency,
-      @com.fasterxml.jackson.annotation.JsonFormat(
-              shape = com.fasterxml.jackson.annotation.JsonFormat.Shape.STRING)
-          BigDecimal amount,
-      LocalDate receivedOn,
-      LocalDate dueOn,
-      String instrumentReference,
-      String evidence,
-      Instant occurredAt,
-      String reason,
-      List<CollectionRequests.Application> applications) {}
+  private record LegacyCommand(String action, UUID target, Object body) {}
 
   private record LegacyChequeCorrection(
       @com.fasterxml.jackson.annotation.JsonFormat(
@@ -4380,39 +4206,10 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
       List<CollectionRequests.Version> obligations) {}
 
   @Test
-  void preTagReceiptAndOrdinaryCorrectionReplaysUseTheirPersistedCommandResults() {
+  void aPreTagOrdinaryCorrectionReplayUsesItsPersistedCommandResult() {
     chequeSource();
     UUID cheque = receiveCheque();
-    var legacyReceive =
-        new CollectionRequests.ReceiveCheque(
-            UUID.randomUUID(),
-            partner,
-            "GBP",
-            new BigDecimal("4284.00"),
-            date,
-            date.plusMonths(3),
-            "NORTHBANK-LEGACY",
-            "Cheque image reviewed",
-            now,
-            "Cheque received",
-            List.of(new CollectionRequests.Application(obligation, 0L, new BigDecimal("4284.00"))),
-            null,
-            null,
-            null);
     var legacyCorrection = correct(cheque, date.plusMonths(4), null);
-    var beforeTagging =
-        new LegacyChequeReceipt(
-            legacyReceive.operationId(),
-            partner,
-            legacyReceive.currency(),
-            legacyReceive.amount(),
-            legacyReceive.receivedOn(),
-            legacyReceive.dueOn(),
-            legacyReceive.instrumentReference(),
-            legacyReceive.evidence(),
-            legacyReceive.occurredAt(),
-            legacyReceive.reason(),
-            legacyReceive.applications());
     var correction = legacyCorrection.correction();
     var beforeCorrection =
         new LegacyChequeTransition(
@@ -4430,25 +4227,9 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
                 correction.dueOn(),
                 correction.instrumentReference()),
             legacyCorrection.obligations());
-    var receiveHash =
-        com.fabricmanagement.common.infrastructure.serialization.CanonicalJsonFingerprint.of(
-            new LegacyCommand("RECEIVE_CHEQUE", partner, beforeTagging));
     var correctionHash =
         com.fabricmanagement.common.infrastructure.serialization.CanonicalJsonFingerprint.of(
             new LegacyCommand("CHEQUE_TRANSITION", cheque, beforeCorrection));
-    var receiveReceipt =
-        in(
-            tenant,
-            () ->
-                commands.record(
-                    legacyReceive.operationId(),
-                    actor,
-                    receiveHash,
-                    "CHEQUE",
-                    cheque,
-                    0L,
-                    null,
-                    List.of()));
     var correctionReceipt =
         in(
             tenant,
@@ -4463,8 +4244,6 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
                     null,
                     List.of()));
 
-    assertThat(in(tenant, () -> cheques.receive(legacyReceive, actor)).getId())
-        .isEqualTo(receiveReceipt.getId());
     assertThat(in(tenant, () -> cheques.transition(cheque, legacyCorrection, actor)).getId())
         .isEqualTo(correctionReceipt.getId());
     assertThat(chequeEventsOf(cheque)).hasSize(1);
@@ -4498,34 +4277,12 @@ class CollectionLedgerIT extends AbstractIntegrationTest {
   @Test
   void aReceiptWithoutAKindIsRefusedAndNothingIsRecorded() {
     chequeSource();
-    long version = version();
-    assertThatThrownBy(
-            () ->
-                in(
-                    tenant,
-                    () ->
-                        cheques.receive(
-                            new CollectionRequests.ReceiveCheque(
-                                UUID.randomUUID(),
-                                partner,
-                                "GBP",
-                                new BigDecimal("4284.00"),
-                                date,
-                                date.plusMonths(3),
-                                "NORTHBANK-" + order,
-                                "Signed instrument scan",
-                                now,
-                                "No kind given",
-                                List.of(
-                                    new CollectionRequests.Application(
-                                        obligation, version, new BigDecimal("4284.00"))),
-                                null,
-                                null,
-                                null),
-                            actor)))
+    var versions = List.of(new CollectionRequests.Version(obligation, version()));
+    var applied = List.of(chequeApplication(obligation, "4284.00"));
+    assertThatThrownBy(() -> receiveCheque(actor, versions, drawnBy(null, null, applied)))
         .isInstanceOfSatisfying(
             CollectionRuleException.class,
-            refused -> assertThat(refused.getErrorCode()).isEqualTo("CHEQUE_DRAWER_KIND_REQUIRED"));
+            refused -> assertThat(refused.getErrorCode()).isEqualTo("RECEIPT_LINE_FIELDS_INVALID"));
     assertThat(
             jdbc.queryForObject(
                 "SELECT count(*) FROM finance.collection_cheque WHERE tenant_id = ?",

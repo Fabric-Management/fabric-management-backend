@@ -12,6 +12,7 @@ import com.fabricmanagement.common.util.Money;
 import com.fabricmanagement.finance.collection.app.port.CollectionSourcePort;
 import com.fabricmanagement.finance.collection.app.port.CollectionSourcePort.*;
 import com.fabricmanagement.finance.collection.domain.CollectionTypes.*;
+import com.fabricmanagement.finance.collection.dto.CollectionReceiptDtos;
 import com.fabricmanagement.finance.collection.dto.CollectionRequests;
 import com.fabricmanagement.finance.collection.infra.repository.CollectionObligationRepository;
 import com.fabricmanagement.finance.collection.infra.repository.CollectionPaymentMatchRepository;
@@ -76,6 +77,7 @@ class PaymentReversalIT extends AbstractIntegrationTest {
   @Autowired CollectionProjectionService projection;
   @Autowired CollectionPostingService posting;
   @Autowired CollectionChequeService cheques;
+  @Autowired CollectionReceiptService receipts;
   @Autowired CollectionObligationRepository obligations;
   @Autowired CollectionPaymentMatchRepository matches;
   @Autowired PaymentService payments;
@@ -168,6 +170,8 @@ class PaymentReversalIT extends AbstractIntegrationTest {
                     "collection_refund",
                     "collection_payment_match",
                     "collection_cheque_application",
+                    "collection_receipt_line",
+                    "collection_receipt",
                     "collection_cheque",
                     "collection_expectation",
                     "collection_obligation",
@@ -252,17 +256,16 @@ class PaymentReversalIT extends AbstractIntegrationTest {
 
   @Test
   void aReversalReleasesTheCollectionMatchesSoTheExpectationIsOutstandingAgain() {
-    var received =
-        in(
-            tenant,
-            () -> posting.receive(obligation, receipt(UUID.randomUUID(), "1000.00", 0L), actor));
+    UUID payment =
+        save(null, 0L, line(Method.BANK_TRANSFER, "1000.00", "NORTHBANK-TRANSFER-42", null, null))
+            .paymentId();
     assertThat(in(tenant, () -> posting.settled(obligation))).isEqualByComparingTo("1000.00");
 
     in(
         tenant,
         () ->
             payments.reverse(
-                received.getPaymentId(),
+                payment,
                 new ReversePaymentRequest(date, "Keyed against the wrong buyer", null),
                 actor));
 
@@ -443,32 +446,48 @@ class PaymentReversalIT extends AbstractIntegrationTest {
   }
 
   private UUID receiveCheque() {
-    long version = version();
-    return in(
-        tenant,
-        () ->
-            cheques
-                .receive(
-                    new CollectionRequests.ReceiveCheque(
-                        UUID.randomUUID(),
-                        partner,
-                        "GBP",
-                        new BigDecimal("4284.00"),
-                        date,
-                        date.plusMonths(3),
-                        "NORTHBANK-" + order,
-                        "Signed instrument scan",
-                        now,
-                        "Buyer handed cheque to finance",
-                        List.of(
-                            new CollectionRequests.Application(
-                                obligation, version, new BigDecimal("4284.00"))),
-                        com.fabricmanagement.finance.collection.domain.CollectionTypes.DrawerKind
-                            .OWN,
-                        null,
-                        null),
-                    actor)
-                .getResourceId());
+    return save(
+            "Signed instrument scan",
+            version(),
+            line(
+                Method.CHEQUE, "4284.00", "NORTHBANK-" + order, date.plusMonths(3), DrawerKind.OWN))
+        .chequeId();
+  }
+
+  /** A receipt of one line counted in full against the instalment. */
+  private CollectionReceiptDtos.OutcomeLine save(
+      String evidence, long version, CollectionReceiptDtos.SaveLine line) {
+    var request =
+        new CollectionReceiptDtos.SaveRequest(
+            UUID.randomUUID(),
+            partner,
+            PayerKind.DEBTOR,
+            null,
+            null,
+            date,
+            now,
+            "Received from the buyer",
+            evidence,
+            List.of(new CollectionRequests.Version(obligation, version)),
+            List.of(line));
+    return in(tenant, () -> receipts.save(request, actor)).lines().getFirst();
+  }
+
+  private CollectionReceiptDtos.SaveLine line(
+      Method method, String amount, String reference, LocalDate dueOn, DrawerKind kind) {
+    return new CollectionReceiptDtos.SaveLine(
+        "line-1",
+        method,
+        new BigDecimal(amount),
+        "GBP",
+        reference,
+        null,
+        dueOn,
+        kind,
+        null,
+        null,
+        List.of(
+            new CollectionReceiptDtos.SaveAllocation(obligation, new BigDecimal(amount), null)));
   }
 
   private CollectionRequests.Transition transition(
@@ -510,19 +529,6 @@ class PaymentReversalIT extends AbstractIntegrationTest {
                 method == Method.CHEQUE ? date.plusMonths(3) : null)),
         null,
         1L);
-  }
-
-  private CollectionRequests.Receipt receipt(UUID operation, String amount, Long version) {
-    return new CollectionRequests.Receipt(
-        operation,
-        version,
-        Method.BANK_TRANSFER,
-        new BigDecimal(amount),
-        date,
-        now,
-        "NORTHBANK-TRANSFER-42",
-        "Bank credit verified",
-        true);
   }
 
   private long version() {

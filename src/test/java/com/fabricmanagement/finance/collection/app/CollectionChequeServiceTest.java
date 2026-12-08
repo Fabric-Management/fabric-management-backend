@@ -31,6 +31,7 @@ import org.springframework.security.access.AccessDeniedException;
 
 @ExtendWith(MockitoExtension.class)
 class CollectionChequeServiceTest {
+  private static final BigDecimal AMOUNT = new BigDecimal("4284.00");
   @Mock CollectionCommandStore commands;
   @Mock CollectionChequeRepository cheques;
   @Mock CollectionChequeApplicationRepository applications;
@@ -158,63 +159,11 @@ class CollectionChequeServiceTest {
 
   @Test
   void physicalReceiptCreatesInstrumentEvidenceWithoutCreatingOrMatchingAnyCash() {
-    when(drawers.forReceipt(any()))
-        .thenReturn(
-            new CollectionCheque.Drawer(
-                com.fabricmanagement.finance.collection.domain.CollectionTypes.DrawerKind.OWN,
-                null,
-                "Northbridge Cloth"));
-    service.receive(
-        new CollectionRequests.ReceiveCheque(
-            UUID.randomUUID(),
-            partner,
-            "GBP",
-            new BigDecimal("4284.00"),
-            date,
-            date.plusMonths(3),
-            "NORTHBANK-0042",
-            "Signed instrument scan",
-            now,
-            "Cheque handed to finance",
-            List.of(new CollectionRequests.Application(rowId, 0L, new BigDecimal("4284.00"))),
-            com.fabricmanagement.finance.collection.domain.CollectionTypes.DrawerKind.OWN,
-            null,
-            null),
-        actor);
+    record(List.of(new CollectionChequeService.ReceiptApplication(rowId, AMOUNT)));
     verifyNoInteractions(payments);
     verify(posting, never())
         .postChequeBatch(any(), any(), anyList(), anyList(), any(), any(), any(), any());
     verify(events).saveAndFlush(argThat(value -> value.getState() == ChequeState.RECEIVED));
-  }
-
-  /**
-   * PAYMENT-PLAN-7 R16, B11: a receipt stored before tagging replays; its kind is never checked.
-   */
-  @Test
-  void aReceiptWithoutAKindStillReplaysWithoutAskingForADrawer() {
-    var stored = mock(CollectionCommandReceipt.class);
-    when(commands.replay(any(), any(), any())).thenReturn(Optional.of(stored));
-    var answer =
-        service.receive(
-            new CollectionRequests.ReceiveCheque(
-                UUID.randomUUID(),
-                partner,
-                "GBP",
-                new BigDecimal("4284.00"),
-                date,
-                date.plusMonths(3),
-                "NORTHBANK-0042",
-                "Signed instrument scan",
-                now,
-                "Cheque handed to finance",
-                List.of(new CollectionRequests.Application(rowId, 0L, new BigDecimal("4284.00"))),
-                null,
-                null,
-                null),
-            actor);
-    assertThat(answer).isSameAs(stored);
-    verifyNoInteractions(drawers);
-    verify(cheques, never()).saveAndFlush(any());
   }
 
   @Test
@@ -525,27 +474,17 @@ class CollectionChequeServiceTest {
         chequeId, rowId, new BigDecimal(amount), date, now, actor, "Cheque handed to finance");
   }
 
-  private CollectionRequests.ReceiveCheque receipt() {
-    return receipt(
-        List.of(new CollectionRequests.Application(rowId, 0L, new BigDecimal("2000.00"))));
-  }
-
-  private CollectionRequests.ReceiveCheque receipt(List<CollectionRequests.Application> applied) {
-    return new CollectionRequests.ReceiveCheque(
-        UUID.randomUUID(),
-        partner,
+  /** The cheque line of a receipt, as {@link CollectionReceiptService} records it. */
+  private void record(List<CollectionChequeService.ReceiptApplication> applied) {
+    service.persistReceipt(
+        new CollectionChequeService.ReceiptEvidence(
+            partner, date, now, actor, "Cheque handed to finance", "Signed instrument scan"),
         "GBP",
-        new BigDecimal("4284.00"),
-        date,
+        AMOUNT,
         date.plusMonths(3),
         "NORTHBANK-0042",
-        "Signed instrument scan",
-        now,
-        "Cheque handed to finance",
-        applied,
-        DrawerKind.OWN,
-        null,
-        null);
+        new CollectionCheque.Drawer(DrawerKind.OWN, null, "Northbridge Cloth"),
+        applied);
   }
 
   // ---- PAYMENT-PLAN-9 S2: a cheque held for the customer, applied to nothing --------------------
@@ -571,15 +510,10 @@ class CollectionChequeServiceTest {
 
   @Test
   void aChequeCanBeReceivedForTheCustomerWithoutAnyApplication() {
-    when(posting.writableBatch(List.of(), actor)).thenReturn(List.of());
-    when(drawers.forReceipt(any()))
-        .thenReturn(new CollectionCheque.Drawer(DrawerKind.OWN, null, "Northbridge Cloth"));
-    service.receive(receipt(List.of()), actor);
+    record(List.of());
     verify(cheques).saveAndFlush(argThat(value -> value.getState() == ChequeState.RECEIVED));
     verify(events).saveAndFlush(argThat(value -> value.getAction().equals("RECEIVE")));
     verify(applications, never()).save(any());
-    verify(applications, never()).received(any(), any());
-    verify(matches, never()).nonChequeSettledFor(any(), any());
     verifyNoInteractions(payments);
     noObligationTouched();
   }
@@ -588,45 +522,6 @@ class CollectionChequeServiceTest {
     verify(obligations, never()).save(any());
     verify(obligations, never()).findByTenantIdAndIdIn(any(), any());
     verify(changes, never()).changed(any());
-  }
-
-  /** R1, R6: a cheque held for the customer has no target, so the write grant is checked itself. */
-  @Test
-  void aChequeHeldForTheCustomerStillNeedsTheFinanceWriteGrant() {
-    doThrow(new AccessDeniedException("Missing finance permission: write"))
-        .when(access)
-        .requireGrant(actor, "write");
-    assertThatThrownBy(() -> service.receive(receipt(List.of()), actor))
-        .isInstanceOf(AccessDeniedException.class);
-    verify(cheques, never()).saveAndFlush(any());
-    verify(events, never()).saveAndFlush(any());
-  }
-
-  /** A cheque held for the customer alone must still name a customer of this company. */
-  @Test
-  void aChequeHeldForAnUnknownCustomerIsRefused() {
-    when(posting.writableBatch(List.of(), actor)).thenReturn(List.of());
-    doThrow(CollectionRuleException.invalid("COLLECTION_PARTNER_NOT_FOUND", "Unknown customer"))
-        .when(drawers)
-        .requireCustomer(partner);
-    assertThatThrownBy(() -> service.receive(receipt(List.of()), actor))
-        .isInstanceOf(CollectionRuleException.class)
-        .hasFieldOrPropertyWithValue("errorCode", "COLLECTION_PARTNER_NOT_FOUND");
-    verify(cheques, never()).saveAndFlush(any());
-  }
-
-  /** PAYMENT-PLAN-9 C1: a supplier-only partner hands over no cheque; nothing is recorded. */
-  @Test
-  void aChequeFromAPartnerThatIsNotACustomerIsRefusedWithItsCode() {
-    lenient().when(posting.writableBatch(List.of(), actor)).thenReturn(List.of());
-    doThrow(CollectionRuleException.conflict("COLLECTION_PARTNER_NOT_CUSTOMER", "Not a customer"))
-        .when(drawers)
-        .requireCustomer(partner);
-    assertThatThrownBy(() -> service.receive(receipt(List.of()), actor))
-        .isInstanceOf(CollectionRuleException.class)
-        .hasFieldOrPropertyWithValue("errorCode", "COLLECTION_PARTNER_NOT_CUSTOMER");
-    verify(cheques, never()).saveAndFlush(any());
-    verify(events, never()).saveAndFlush(any());
   }
 
   @Test
@@ -1006,9 +901,8 @@ class CollectionChequeServiceTest {
   /** PAYMENT-PLAN-9 S1: the application is evidence of the receipt, recorded with its own facts. */
   @Test
   void aReceivedApplicationCarriesTheSameEvidenceAsItsReceiptEvent() {
-    when(drawers.forReceipt(any()))
-        .thenReturn(new CollectionCheque.Drawer(DrawerKind.OWN, null, "Northbridge Cloth"));
-    service.receive(receipt(), actor);
+    record(
+        List.of(new CollectionChequeService.ReceiptApplication(rowId, new BigDecimal("2000.00"))));
     var saved = ArgumentCaptor.forClass(CollectionChequeApplication.class);
     verify(applications).save(saved.capture());
     var event = ArgumentCaptor.forClass(CollectionChequeEvent.class);

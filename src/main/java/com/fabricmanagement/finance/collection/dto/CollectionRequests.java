@@ -2,7 +2,6 @@ package com.fabricmanagement.finance.collection.dto;
 
 import com.fabricmanagement.finance.collection.domain.CollectionTypes.ChequeAction;
 import com.fabricmanagement.finance.collection.domain.CollectionTypes.DrawerKind;
-import com.fabricmanagement.finance.collection.domain.CollectionTypes.Method;
 import com.fabricmanagement.finance.collection.domain.CollectionTypes.OverSettlementDecision;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -32,30 +31,6 @@ public final class CollectionRequests {
           BigDecimal amount,
       @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED) LocalDate effectiveDate,
       @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED) Instant occurredAt,
-      @NotBlank
-          @Size(max = 1000)
-          @Schema(maxLength = 1000, requiredMode = Schema.RequiredMode.REQUIRED)
-          String reason,
-      @Schema(
-              nullable = true,
-              description =
-                  "Confirms counting money against an instalment agreed by cheque (COL-D-079)")
-          Boolean confirmsAgreedCheque) {}
-
-  @Schema(name = "FinanceCollectionReceiptRequest")
-  public record Receipt(
-      @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED) UUID operationId,
-      @NotNull @PositiveOrZero @Schema(requiredMode = Schema.RequiredMode.REQUIRED)
-          Long expectedVersion,
-      @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED) Method method,
-      @NotNull
-          @DecimalMin(value = "0", inclusive = false)
-          @JsonFormat(shape = JsonFormat.Shape.STRING)
-          @Schema(type = "string", example = "1000.00", requiredMode = Schema.RequiredMode.REQUIRED)
-          BigDecimal amount,
-      @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED) LocalDate effectiveDate,
-      @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED) Instant occurredAt,
-      @Size(max = 100) @Schema(maxLength = 100, nullable = true) String bankReference,
       @NotBlank
           @Size(max = 1000)
           @Schema(maxLength = 1000, requiredMode = Schema.RequiredMode.REQUIRED)
@@ -162,43 +137,6 @@ public final class CollectionRequests {
           BigDecimal amount) {}
 
   @Schema(
-      name = "FinanceCollectionCustomerReceiptRequest",
-      description =
-          "PAYMENT-PLAN-9 R1: money received from a customer without an order; recorded as one"
-              + " payment and allocated to nothing")
-  public record CustomerReceipt(
-      @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED) UUID operationId,
-      @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED) UUID partnerId,
-      @NotBlank
-          @Pattern(regexp = "[A-Z]{3}")
-          @Schema(
-              pattern = "[A-Z]{3}",
-              example = "GBP",
-              requiredMode = Schema.RequiredMode.REQUIRED)
-          String currency,
-      @NotNull
-          @DecimalMin(value = "0", inclusive = false)
-          @JsonFormat(shape = JsonFormat.Shape.STRING)
-          @Schema(
-              type = "string",
-              example = "10000.00",
-              requiredMode = Schema.RequiredMode.REQUIRED)
-          BigDecimal amount,
-      @NotNull
-          @Schema(
-              requiredMode = Schema.RequiredMode.REQUIRED,
-              description = "How the money arrived; CHEQUE is refused (receive the cheque instead)")
-          Method method,
-      @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED) LocalDate paymentDate,
-      @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED) Instant occurredAt,
-      @Size(max = 100) @Schema(nullable = true, maxLength = 100, example = "NORTHBANK-TRANSFER-42")
-          String bankReference,
-      @NotBlank
-          @Size(max = 1000)
-          @Schema(maxLength = 1000, requiredMode = Schema.RequiredMode.REQUIRED)
-          String reason) {}
-
-  @Schema(
       name = "FinanceCollectionAllocateChequeRequest",
       description =
           "PAYMENT-PLAN-9 R3: apply a held cheque's unapplied amount to cheque instalments; never"
@@ -251,70 +189,6 @@ public final class CollectionRequests {
           @Size(max = 1000)
           @Schema(maxLength = 1000, requiredMode = Schema.RequiredMode.REQUIRED)
           String evidence) {}
-
-  @Schema(name = "FinanceCollectionReceiveChequeRequest")
-  public record ReceiveCheque(
-      @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED) UUID operationId,
-      @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED) UUID partnerId,
-      @NotBlank
-          @Pattern(regexp = "[A-Z]{3}")
-          @Schema(
-              pattern = "[A-Z]{3}",
-              example = "GBP",
-              requiredMode = Schema.RequiredMode.REQUIRED)
-          String currency,
-      @NotNull
-          @DecimalMin(value = "0", inclusive = false)
-          @JsonFormat(shape = JsonFormat.Shape.STRING)
-          @Schema(type = "string", example = "4284.00", requiredMode = Schema.RequiredMode.REQUIRED)
-          BigDecimal amount,
-      @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED) LocalDate receivedOn,
-      @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED) LocalDate dueOn,
-      @NotBlank
-          @Size(max = 100)
-          @Schema(
-              maxLength = 100,
-              example = "NORTHBANK-0042",
-              requiredMode = Schema.RequiredMode.REQUIRED)
-          String instrumentReference,
-      @NotBlank
-          @Size(max = 1000)
-          @Schema(maxLength = 1000, requiredMode = Schema.RequiredMode.REQUIRED)
-          String evidence,
-      @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED) Instant occurredAt,
-      @NotBlank
-          @Size(max = 1000)
-          @Schema(maxLength = 1000, requiredMode = Schema.RequiredMode.REQUIRED)
-          String reason,
-      // PAYMENT-PLAN-9 R1: may be empty; the cheque is then held for the customer, unapplied.
-      @NotNull
-          @Size(max = 500)
-          @Valid
-          @io.swagger.v3.oas.annotations.media.ArraySchema(
-              minItems = 0,
-              maxItems = 500,
-              schema = @Schema(implementation = Application.class))
-          List<Application> applications,
-      @JsonInclude(JsonInclude.Include.NON_NULL)
-          @Schema(
-              nullable = true,
-              description =
-                  "Who drew the cheque (PAYMENT-PLAN-7): OWN (the customer itself or a listed"
-                      + " drawer) or ENDORSED (a third party's cheque endorsed to us).")
-          DrawerKind drawerKind,
-      @JsonInclude(JsonInclude.Include.NON_NULL)
-          @Schema(
-              nullable = true,
-              description =
-                  "A listed drawer of the customer, for OWN only; absent means the customer itself")
-          UUID drawerId,
-      @JsonInclude(JsonInclude.Include.NON_NULL)
-          @Size(max = 200)
-          @Schema(
-              nullable = true,
-              maxLength = 200,
-              description = "The drawer's name, for ENDORSED only; the backend writes it for OWN")
-          String drawerName) {}
 
   @Schema(name = "FinanceCollectionObligationVersion")
   public record Version(

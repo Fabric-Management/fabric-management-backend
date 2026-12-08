@@ -105,18 +105,6 @@ public class CollectionController {
     return ResponseEntity.ok(ApiResponse.success(commands.match(id, body, actor(auth))));
   }
 
-  @PostMapping("/{id}/receipts")
-  @PreAuthorize("@auth.can(authentication, 'finance', 'write')")
-  @Operation(
-      operationId = "recordFinanceCollectionReceipt",
-      summary = "Atomically create one Payment and match it to the expectation")
-  public ResponseEntity<ApiResponse<CollectionDtos.Result>> receive(
-      @PathVariable UUID id,
-      @Valid @RequestBody CollectionRequests.Receipt body,
-      Authentication auth) {
-    return ResponseEntity.ok(ApiResponse.success(commands.receive(id, body, actor(auth))));
-  }
-
   @PostMapping("/payment-matches/{id}/reverse")
   @PreAuthorize("@auth.can(authentication, 'finance', 'reverse')")
   @Operation(
@@ -178,16 +166,6 @@ public class CollectionController {
     return ResponseEntity.ok(ApiResponse.success(commands.cancelRefund(id, body, actor(auth))));
   }
 
-  @PostMapping("/cheques")
-  @PreAuthorize("@auth.can(authentication, 'finance', 'write')")
-  @Operation(
-      operationId = "receiveFinanceCollectionCheque",
-      summary = "Record a physical cheque and its applications without recording cash")
-  public ResponseEntity<ApiResponse<CollectionDtos.Result>> receiveCheque(
-      @Valid @RequestBody CollectionRequests.ReceiveCheque body, Authentication auth) {
-    return ResponseEntity.ok(ApiResponse.success(commands.receiveCheque(body, actor(auth))));
-  }
-
   @GetMapping("/cheques/{id}")
   @PreAuthorize("@auth.can(authentication, 'finance', 'read')")
   @Operation(
@@ -220,18 +198,6 @@ public class CollectionController {
       @Valid @RequestBody CollectionRequests.Transition body,
       Authentication auth) {
     return ResponseEntity.ok(ApiResponse.success(commands.transition(id, body, actor(auth))));
-  }
-
-  @PostMapping("/customer-receipts")
-  @PreAuthorize("@auth.can(authentication, 'finance', 'write')")
-  @Operation(
-      operationId = "recordFinanceCollectionCustomerReceipt",
-      summary =
-          "Record money received from a customer without an order as one payment, allocated to"
-              + " nothing; replay-safe")
-  public ResponseEntity<ApiResponse<CollectionDtos.Result>> receiveForCustomer(
-      @Valid @RequestBody CollectionRequests.CustomerReceipt body, Authentication auth) {
-    return ResponseEntity.ok(ApiResponse.success(commands.receiveForCustomer(body, actor(auth))));
   }
 
   @GetMapping("/customers/{partnerId}/availability")

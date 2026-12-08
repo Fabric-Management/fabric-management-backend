@@ -456,9 +456,15 @@ public class OpenApiExportIT extends AbstractIntegrationTest {
       assertThat(schemaProperty(document, "FinanceCollectionReceiptSaveLine", property))
           .as("cheque line field %s", property)
           .isNotNull();
-    // The single cheque entry stays until PAYMENT-PLAN-16 S4.
-    assertThat(mapAt(document, "paths", base + "/cheques", "post"))
-        .containsEntry("operationId", "receiveFinanceCollectionCheque");
+    // PAYMENT-PLAN-16 S4, A22: the receipt is the only entry; later allocation stays.
+    assertThat(mapAt(document, "paths").keySet())
+        .doesNotContain(base + "/customer-receipts", base + "/{id}/receipts", base + "/cheques")
+        .contains(base + "/{id}/payment-matches", base + "/cheques/{id}/applications");
+    assertThat(mapAt(document, "components", "schemas").keySet())
+        .doesNotContain(
+            "FinanceCollectionCustomerReceiptRequest",
+            "FinanceCollectionReceiptRequest",
+            "FinanceCollectionReceiveChequeRequest");
     assertThat(
             schemaProperty(document, "FinanceCollectionCommandResult", "resourceType").get("enum"))
         .isInstanceOfSatisfying(

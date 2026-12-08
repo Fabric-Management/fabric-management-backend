@@ -129,6 +129,60 @@ class CollectionReceiptPreviewServiceTest {
     assertThat(method.getAnnotation(Transactional.class).readOnly()).isTrue();
   }
 
+  /** TD-79 — COL-D-078, review of 2026-12-07. */
+  @Test
+  void theInstalmentTheReceiptWasOpenedFromIsFilledFirst() {
+    var first = auto("cash-1", "60");
+    var second = auto("cash-2", "90");
+
+    var opened =
+        previews.preview(
+            new PreviewRequest(partner, later.getId(), true, List.of(first, second)), actor);
+
+    assertThat(opened.lines().getFirst().allocations())
+        .extracting(PreviewAllocation::obligationId, PreviewAllocation::amount)
+        .containsExactly(tuple(later.getId(), "60.00"));
+    assertThat(opened.lines().getLast().allocations())
+        .extracting(PreviewAllocation::obligationId, PreviewAllocation::amount)
+        .containsExactly(tuple(later.getId(), "40.00"), tuple(overdue.getId(), "50.00"));
+    // Only the filling changes: the instalments are still listed by their dates.
+    assertThat(opened.candidates().getFirst().obligations())
+        .extracting(Target::obligationId)
+        .containsExactly(overdue.getId(), agreedByCheque.getId(), later.getId());
+  }
+
+  /** TD-79: what the person typed keeps its room, and the agreed cheque still asks (COL-D-079). */
+  @Test
+  void theOpeningInstalmentTakesNeitherTypedRoomNorAnUnconfirmedChequeInstalment() {
+    var typed =
+        new PreviewLine(
+            "transfer-1",
+            Method.BANK_TRANSFER,
+            "GBP",
+            new BigDecimal("70"),
+            null,
+            null,
+            null,
+            LineIntent.FIXED,
+            List.of(new SaveAllocation(later.getId(), new BigDecimal("70"), null)));
+    var beside =
+        previews.preview(
+            new PreviewRequest(partner, later.getId(), true, List.of(auto("cash-1", "50"), typed)),
+            actor);
+    assertThat(beside.lines().getFirst().allocations())
+        .extracting(PreviewAllocation::obligationId, PreviewAllocation::amount)
+        .containsExactly(tuple(later.getId(), "30.00"), tuple(overdue.getId(), "20.00"));
+
+    var agreed =
+        previews.preview(
+            new PreviewRequest(
+                partner, agreedByCheque.getId(), true, List.of(auto("cash-1", "50"))),
+            actor);
+    assertThat(agreed.lines().getFirst().allocations())
+        .extracting(PreviewAllocation::obligationId, PreviewAllocation::amount)
+        .containsExactly(tuple(overdue.getId(), "50.00"));
+  }
+
   @Test
   void aChequeInstalmentNeedsTheConfirmationInAFixedLine() {
     var preview =
@@ -207,6 +261,19 @@ class CollectionReceiptPreviewServiceTest {
 
     var moneyOnly = previews.preview(request(transfer), actor);
     assertThat(moneyOnly.cheques()).isNull();
+  }
+
+  private static PreviewLine auto(String key, String amount) {
+    return new PreviewLine(
+        key,
+        Method.CASH,
+        "GBP",
+        new BigDecimal(amount),
+        null,
+        null,
+        null,
+        LineIntent.AUTO,
+        List.of());
   }
 
   private PreviewRequest request(PreviewLine line) {

@@ -13,9 +13,7 @@ import com.fabricmanagement.finance.collection.domain.exception.CollectionRuleEx
 import com.fabricmanagement.finance.collection.dto.CollectionRequests;
 import com.fabricmanagement.finance.collection.infra.repository.*;
 import com.fabricmanagement.finance.collection.security.CollectionAccessService;
-import com.fabricmanagement.finance.payment.app.PaymentService;
 import com.fabricmanagement.finance.payment.domain.*;
-import com.fabricmanagement.finance.payment.dto.PaymentDto;
 import com.fabricmanagement.finance.payment.infra.repository.PaymentRepository;
 import com.fabricmanagement.finance.period.app.port.FinancialPeriodGuard;
 import com.fabricmanagement.finance.period.domain.exception.ClosedFinancialPeriodException;
@@ -36,7 +34,6 @@ class CollectionPostingServiceTest {
   @Mock CollectionProjectionRepository projections;
   @Mock CollectionProjectionService projectionService;
   @Mock CollectionAccessService access;
-  @Mock PaymentService paymentService;
   @Mock PaymentRepository payments;
   @Mock FinancialPeriodGuard periods;
   @Mock CollectionEvents events;
@@ -44,7 +41,6 @@ class CollectionPostingServiceTest {
   @Mock CollectionMatchReversal matchReversal;
   @Mock CollectionChequeApplicationRepository chequeApplications;
   @Mock CollectionPaymentAvailability availabilities;
-  @Mock CollectionChequeDrawerResolver customers;
   @Mock CollectionChequeRepository cheques;
   @InjectMocks CollectionPostingService service;
   final UUID tenant = UUID.randomUUID(),
@@ -131,7 +127,6 @@ class CollectionPostingServiceTest {
     verify(matches).saveAndFlush(saved.capture());
     assertThat(saved.getValue().getPaymentId()).isEqualTo(paymentId);
     assertThat(saved.getValue().getAmount()).isEqualByComparingTo("1000.00");
-    verifyNoInteractions(paymentService);
     verify(events).changed(id);
   }
 
@@ -226,61 +221,18 @@ class CollectionPostingServiceTest {
     when(commands.replay(eq(request.operationId()), eq(actor), any()))
         .thenReturn(Optional.of(receipt));
     assertThat(service.match(id, request, actor)).isSameAs(receipt);
-    verifyNoInteractions(projectionService, paymentService);
+    verifyNoInteractions(projectionService);
     verify(commands, never()).version(any(), any());
   }
 
   @Test
-  void aClosedPeriodFailsBeforeAReceiptOrMatchIsWritten() {
+  void aClosedPeriodFailsBeforeAMatchIsWritten() {
     doThrow(new ClosedFinancialPeriodException(date, YearMonth.from(date)))
         .when(periods)
         .assertPostingAllowed(tenant, date);
-    assertThatThrownBy(
-            () ->
-                service.receive(
-                    id,
-                    new CollectionRequests.Receipt(
-                        UUID.randomUUID(),
-                        0L,
-                        Method.CASH,
-                        new BigDecimal("1000.00"),
-                        date,
-                        now,
-                        null,
-                        "Customer paid in cash",
-                        true),
-                    actor))
+    assertThatThrownBy(() -> service.match(id, request("1000.00"), actor))
         .isInstanceOf(ClosedFinancialPeriodException.class);
-    verifyNoInteractions(paymentService);
     verify(matches, never()).saveAndFlush(any());
-  }
-
-  @Test
-  void recordingCashCreatesOnePaymentAndLinksThatSameIdentity() {
-    var answer = mock(PaymentDto.class);
-    when(answer.id()).thenReturn(paymentId);
-    when(paymentService.createPayment(any())).thenReturn(answer);
-    service.receive(
-        id,
-        new CollectionRequests.Receipt(
-            UUID.randomUUID(),
-            0L,
-            Method.BANK_TRANSFER,
-            new BigDecimal("1000.00"),
-            date,
-            now,
-            "NORTHBANK-TRANSFER-42",
-            "Bank credit confirmed",
-            true),
-        actor);
-    verify(paymentService, times(1))
-        .createPayment(
-            argThat(
-                body ->
-                    body.tradingPartnerId().equals(partner)
-                        && body.direction().equals("INBOUND")
-                        && body.currency().equals("GBP")));
-    verify(matches).saveAndFlush(argThat(value -> value.getPaymentId().equals(paymentId)));
   }
 
   @Test
@@ -293,7 +245,6 @@ class CollectionPostingServiceTest {
     assertThat(payment.getUnallocatedAmount().isZero()).isTrue();
     service.match(id, request("4284.00"), actor);
     verify(matches).saveAndFlush(any());
-    verifyNoInteractions(paymentService);
   }
 
   @Test
@@ -316,31 +267,6 @@ class CollectionPostingServiceTest {
     service.match(id, request("1284.00"), actor);
 
     verify(matches).saveAndFlush(any());
-  }
-
-  @Test
-  void aReceiptInCashIsRefusedBeforeAnyMoneyIsCreatedWhenAPendingChequeCoversTheRest() {
-    pendingCheque("4284.00");
-
-    assertThatThrownBy(
-            () ->
-                service.receive(
-                    id,
-                    new CollectionRequests.Receipt(
-                        UUID.randomUUID(),
-                        0L,
-                        Method.CASH,
-                        new BigDecimal("1.00"),
-                        date,
-                        now,
-                        null,
-                        "Customer paid in cash",
-                        true),
-                    actor))
-        .isInstanceOfSatisfying(
-            CollectionRuleException.class,
-            e -> assertThat(e.getErrorCode()).isEqualTo("COLLECTION_PENDING_CHEQUE"));
-    verifyNoInteractions(paymentService);
   }
 
   @Test
@@ -455,97 +381,6 @@ class CollectionPostingServiceTest {
     verify(matches).saveAndFlush(saved.capture());
     assertThat(saved.getValue().getChequeId()).isNull();
     assertThat(saved.getValue().getAmount()).isEqualByComparingTo("1000.00");
-  }
-
-  /** R1: an orderless receipt is one payment, matched to nothing, recorded with its receipt. */
-  @Test
-  void aCustomerReceiptWithoutAnOrderRecordsOnePaymentAndNoMatch() {
-    var created = mock(PaymentDto.class);
-    when(created.id()).thenReturn(paymentId);
-    when(paymentService.createPayment(any())).thenReturn(created);
-    service.receiveForCustomer(customerReceipt(Method.BANK_TRANSFER), actor);
-    verify(paymentService)
-        .createPayment(
-            argThat(
-                value ->
-                    value.tradingPartnerId().equals(partner)
-                        && value.direction().equals("INBOUND")
-                        && value.method().equals("BANK_TRANSFER")
-                        && value.amount().compareTo(new BigDecimal("10000.00")) == 0
-                        && value.allocations() == null));
-    verify(customers).requireCustomer(partner);
-    verify(commands)
-        .record(
-            any(),
-            eq(actor),
-            any(),
-            eq("PAYMENT"),
-            eq(paymentId),
-            anyLong(),
-            eq(paymentId),
-            eq(List.of()));
-    verify(matches, never()).saveAndFlush(any());
-  }
-
-  @Test
-  void aCustomerReceiptReplayReturnsTheOriginalAndCreatesNoSecondPayment() {
-    var stored = mock(CollectionCommandReceipt.class);
-    when(commands.replay(any(), any(), any())).thenReturn(Optional.of(stored));
-    assertThat(service.receiveForCustomer(customerReceipt(Method.BANK_TRANSFER), actor))
-        .isSameAs(stored);
-    // The replay answers before any validation that could have changed since: even a request
-    // that would be refused now returns the stored result for its key.
-    assertThat(service.receiveForCustomer(customerReceipt(Method.CHEQUE), actor)).isSameAs(stored);
-    verify(commands, never()).time(any(), any());
-    verifyNoInteractions(paymentService, customers);
-  }
-
-  /** PAYMENT-PLAN-9 C1: no orderless payment from a supplier-only or a removed partner. */
-  @Test
-  void aCustomerReceiptFromAPartnerThatIsNotAWorkingCustomerRecordsNoPayment() {
-    for (var code : List.of("COLLECTION_PARTNER_NOT_CUSTOMER", "COLLECTION_PARTNER_REMOVED")) {
-      doThrow(CollectionRuleException.conflict(code, "Refused"))
-          .when(customers)
-          .requireCustomer(partner);
-      assertThatThrownBy(
-              () -> service.receiveForCustomer(customerReceipt(Method.BANK_TRANSFER), actor))
-          .isInstanceOf(CollectionRuleException.class)
-          .hasFieldOrPropertyWithValue("errorCode", code);
-    }
-    verifyNoInteractions(paymentService);
-    verify(commands, never()).record(any(), any(), any(), any(), any(), anyLong(), any(), any());
-  }
-
-  @Test
-  void aCustomerReceiptIsRefusedForAChequeWithoutAWriteGrantOrForAnUnknownCustomer() {
-    assertThatThrownBy(() -> service.receiveForCustomer(customerReceipt(Method.CHEQUE), actor))
-        .isInstanceOf(CollectionRuleException.class)
-        .hasMessageContaining("Receive a cheque as an instrument");
-    doThrow(CollectionRuleException.invalid("COLLECTION_PARTNER_NOT_FOUND", "Unknown customer"))
-        .when(customers)
-        .requireCustomer(partner);
-    assertThatThrownBy(() -> service.receiveForCustomer(customerReceipt(Method.CASH), actor))
-        .isInstanceOf(CollectionRuleException.class)
-        .hasFieldOrPropertyWithValue("errorCode", "COLLECTION_PARTNER_NOT_FOUND");
-    doThrow(new AccessDeniedException("Missing finance permission: write"))
-        .when(access)
-        .requireGrant(actor, "write");
-    assertThatThrownBy(() -> service.receiveForCustomer(customerReceipt(Method.CASH), actor))
-        .isInstanceOf(AccessDeniedException.class);
-    verifyNoInteractions(paymentService);
-  }
-
-  private CollectionRequests.CustomerReceipt customerReceipt(Method method) {
-    return new CollectionRequests.CustomerReceipt(
-        UUID.randomUUID(),
-        partner,
-        "GBP",
-        new BigDecimal("10000.00"),
-        method,
-        date,
-        now,
-        "NORTHBANK-TRANSFER-77",
-        "Northbridge Cloth paid ahead of its first order");
   }
 
   private CollectionRequests.Match request(String amount) {

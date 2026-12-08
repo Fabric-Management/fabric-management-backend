@@ -27,7 +27,8 @@ import java.util.stream.Collectors;
 /**
  * The proposal and checks for the cheque lines of a receipt (PAYMENT-PLAN-8 rules, COL-D-022 to
  * COL-D-028): eligibility, proposal in the order entered, duplicate-reference warning, totals with
- * own and endorsed subtotals, and the maturity comparison.
+ * own and endorsed subtotals, and the maturity comparison. The instalment the receipt was opened
+ * from is filled first, then the earliest expected date (COL-D-078).
  */
 final class CollectionChequeProposal {
   static final int MAX_APPLICATIONS = CollectionReceiptDtos.MAX_ALLOCATIONS;
@@ -35,21 +36,29 @@ final class CollectionChequeProposal {
   private final List<Row> rows;
   private final Map<UUID, Candidate> byId;
   private final Map<String, List<Candidate>> byCurrency;
+  private final UUID opening;
   private final Map<UUID, BigDecimal> remaining = new java.util.HashMap<>();
   private final Map<OrderCurrency, Comparison> comparisons = new LinkedHashMap<>();
   private int slots;
   private boolean applicationLimitReached;
 
   CollectionChequeProposal(List<Line> input, List<Candidate> candidates, Set<Reference> recorded) {
-    this(input, candidates, recorded, MAX_APPLICATIONS);
+    this(input, candidates, recorded, MAX_APPLICATIONS, null);
   }
 
   /**
    * @param budget the allocations the receipt's other lines leave for the cheques, of the 500 one
    *     receipt may hold
+   * @param opening the instalment the receipt was opened from, or null; it is filled first and
+   *     listed where its date puts it
    */
   CollectionChequeProposal(
-      List<Line> input, List<Candidate> candidates, Set<Reference> recorded, int budget) {
+      List<Line> input,
+      List<Candidate> candidates,
+      Set<Reference> recorded,
+      int budget,
+      UUID opening) {
+    this.opening = opening;
     byId = candidates.stream().collect(Collectors.toMap(Candidate::id, Function.identity()));
     byCurrency = new TreeMap<>();
     input.stream()
@@ -127,7 +136,7 @@ final class CollectionChequeProposal {
   private void propose(Row row) {
     if (!row.complete()) return;
     var candidates = byCurrency.get(row.input.currency());
-    for (Candidate target : candidates.subList(0, Math.min(candidates.size(), MAX_APPLICATIONS))) {
+    for (Candidate target : fillOrder(candidates)) {
       if (row.unallocated.signum() == 0) return;
       BigDecimal available = remaining.get(target.id());
       if (available.signum() == 0) continue;
@@ -149,6 +158,17 @@ final class CollectionChequeProposal {
       applicationLimitReached |=
           candidates.subList(MAX_APPLICATIONS, candidates.size()).stream()
               .anyMatch(target -> remaining.get(target.id()).signum() > 0);
+  }
+
+  /** The leading instalments by date, with the opening one, wherever its date puts it, in front. */
+  private List<Candidate> fillOrder(List<Candidate> candidates) {
+    var order = new ArrayList<Candidate>();
+    candidates.stream().filter(target -> target.id().equals(opening)).forEach(order::add);
+    candidates.stream()
+        .limit(MAX_APPLICATIONS)
+        .filter(target -> !target.id().equals(opening))
+        .forEach(order::add);
+    return order;
   }
 
   List<MaturityComparison> compare(

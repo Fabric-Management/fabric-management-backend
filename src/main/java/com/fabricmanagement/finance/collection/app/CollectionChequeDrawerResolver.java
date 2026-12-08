@@ -59,11 +59,6 @@ class CollectionChequeDrawerResolver {
   }
 
   /** At receipt a kind is always required. */
-  CollectionCheque.Drawer forReceipt(CollectionRequests.ReceiveCheque request) {
-    return forReceipt(
-        request.partnerId(), request.drawerKind(), request.drawerId(), request.drawerName());
-  }
-
   CollectionCheque.Drawer forReceipt(
       UUID partner, DrawerKind kind, UUID drawerId, String drawerName) {
     if (kind == null) throw kindRequired();

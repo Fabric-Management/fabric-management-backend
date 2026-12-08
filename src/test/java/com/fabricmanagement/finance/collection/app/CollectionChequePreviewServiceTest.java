@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.*;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.AccessDeniedException;
@@ -228,6 +229,73 @@ class CollectionChequePreviewServiceTest {
         .isEqualTo(leading.getId());
     verify(targets).load(tenant, batch);
     verify(targets).load(tenant, List.of(leading));
+  }
+
+  /**
+   * TD-79 — COL-D-078: the instalment the receipt was opened from is filled first, also when more
+   * earlier ones exist than the proposal keeps; without an opening one the earliest comes first.
+   */
+  @Test
+  void theOpeningInstalmentIsFilledFirstHoweverManyFallDueBeforeIt() {
+    var opening = obligation("Opened", date.plusDays(1), date.plusDays(1), true);
+    var earlier =
+        java.util.stream.IntStream.range(0, 1200)
+            .mapToObj(i -> obligation("Earlier", date, date, true))
+            .toList();
+    var open =
+        new CollectionChequeTargets.Facts(true, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+    when(targets.load(eq(tenant), anyList()))
+        .thenAnswer(
+            call -> {
+              List<CollectionObligation> requested = call.getArgument(1);
+              return requested.stream()
+                  .collect(
+                      java.util.stream.Collectors.toMap(
+                          CollectionObligation::getId, ignored -> open));
+            });
+    var cheque =
+        new Line(
+            "1",
+            "CH-1",
+            "GBP",
+            new BigDecimal("600"),
+            date,
+            DrawerKind.OWN,
+            LineIntent.AUTO,
+            List.of());
+
+    var opened = previewOver(earlier, opening, opening.getId(), cheque);
+    var applications = opened.rows().getFirst().applications();
+    assertThat(applications)
+        .extracting(PreviewApplication::amount)
+        .containsExactly("500.00", "100.00");
+    assertThat(applications.getFirst().obligationId()).isEqualTo(opening.getId());
+    assertThat(applications.getFirst().target().expectedDate()).isEqualTo(date.plusDays(1));
+    // The list stays in the order of the dates, so the opening one is behind its 500.
+    assertThat(opened.candidates().getFirst().truncated()).isTrue();
+    assertThat(opened.candidates().getFirst().obligations())
+        .hasSize(500)
+        .extracting(Target::obligationId)
+        .doesNotContain(opening.getId());
+
+    var unopened = previewOver(earlier, opening, null, cheque);
+    assertThat(unopened.rows().getFirst().applications())
+        .extracting(PreviewApplication::obligationId)
+        .doesNotContain(opening.getId());
+  }
+
+  /** The instalments as the repository pages them, then the orders' agreement rows. */
+  private ChequePreview previewOver(
+      List<CollectionObligation> earlier, CollectionObligation last, UUID opening, Line line) {
+    when(obligations.findBy(
+            org.mockito.ArgumentMatchers.<Specification<CollectionObligation>>any(), any()))
+        .thenReturn(
+            earlier.subList(0, 500),
+            earlier.subList(500, 1000),
+            Stream.concat(earlier.subList(1000, 1200).stream(), Stream.of(last)).toList(),
+            List.of());
+    return preview.preview(
+        new CollectionChequePreviewService.Request(partner, opening, true, List.of(line)), actor);
   }
 
   @Test

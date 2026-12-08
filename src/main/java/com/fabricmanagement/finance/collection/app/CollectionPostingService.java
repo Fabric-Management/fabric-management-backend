@@ -7,12 +7,10 @@ import com.fabricmanagement.finance.collection.domain.exception.CollectionRuleEx
 import com.fabricmanagement.finance.collection.dto.CollectionRequests;
 import com.fabricmanagement.finance.collection.infra.repository.*;
 import com.fabricmanagement.finance.collection.security.CollectionAccessService;
-import com.fabricmanagement.finance.payment.app.PaymentService;
 import com.fabricmanagement.finance.payment.domain.Payment;
 import com.fabricmanagement.finance.payment.domain.PaymentDirection;
 import com.fabricmanagement.finance.payment.domain.PaymentMethod;
 import com.fabricmanagement.finance.payment.domain.PaymentStatus;
-import com.fabricmanagement.finance.payment.dto.CreatePaymentRequest;
 import com.fabricmanagement.finance.payment.infra.repository.PaymentRepository;
 import com.fabricmanagement.finance.period.app.port.FinancialPeriodGuard;
 import java.math.BigDecimal;
@@ -34,7 +32,6 @@ public class CollectionPostingService {
   private final CollectionProjectionRepository projections;
   private final CollectionProjectionService projectionService;
   private final CollectionAccessService access;
-  private final PaymentService paymentService;
   private final PaymentRepository payments;
   private final FinancialPeriodGuard periods;
   private final CollectionEvents events;
@@ -42,51 +39,6 @@ public class CollectionPostingService {
   private final CollectionRefundLedger refundLedger;
   private final CollectionChequeApplicationRepository chequeApplications;
   private final CollectionPaymentAvailability availabilities;
-  private final CollectionChequeDrawerResolver customers;
-
-  /**
-   * PAYMENT-PLAN-9 R1: money received from a customer with no order behind it. One payment, no
-   * match: nothing is allocated (decision 4). The collection lock, request hash and replay store
-   * make a retried request return the original payment, and refuse the same key with other content.
-   */
-  public CollectionCommandReceipt receiveForCustomer(
-      CollectionRequests.CustomerReceipt request, UUID actor) {
-    commands.validate(request);
-    access.requireGrant(actor, "write");
-    commands.lock();
-    String hash = commands.hash("RECORD_CUSTOMER_RECEIPT", request.partnerId(), request);
-    var replay = commands.replay(request.operationId(), actor, hash);
-    if (replay.isPresent()) return replay.get();
-    if (request.method() == CollectionTypes.Method.CHEQUE)
-      throw CollectionRuleException.invalid(
-          "Receive a cheque as an instrument; only clearing records its payment");
-    commands.time(request.paymentDate(), request.occurredAt());
-    customers.requireCustomer(request.partnerId());
-    BigDecimal amount = CollectionAmounts.positive(request.amount(), request.currency());
-    periods.assertPostingAllowed(TenantContext.requireTenantId(), request.paymentDate());
-    var created =
-        paymentService.createPayment(
-            new CreatePaymentRequest(
-                request.partnerId(),
-                "INBOUND",
-                request.method().name(),
-                amount,
-                request.currency(),
-                request.paymentDate(),
-                request.bankReference(),
-                request.reason(),
-                null));
-    var payment = payment(created.id());
-    return commands.record(
-        request.operationId(),
-        actor,
-        hash,
-        "PAYMENT",
-        payment.getId(),
-        payment.getVersion(),
-        payment.getId(),
-        List.of());
-  }
 
   public CollectionCommandReceipt match(
       UUID obligationId, CollectionRequests.Match request, UUID actor) {
@@ -112,52 +64,6 @@ public class CollectionPostingService {
             Boolean.TRUE.equals(request.confirmsAgreedCheque()));
     return receipt(
         request.operationId(), actor, hash, row, request.paymentId(), List.of(match.getId()));
-  }
-
-  public CollectionCommandReceipt receive(
-      UUID obligationId, CollectionRequests.Receipt request, UUID actor) {
-    commands.validate(request);
-    commands.lock();
-    var row = writable(obligationId, actor);
-    String hash = commands.hash("RECORD_RECEIPT", obligationId, request);
-    var replay = commands.replay(request.operationId(), actor, hash);
-    if (replay.isPresent()) return replay.get();
-    fresh(row);
-    commands.version(request.expectedVersion(), row.getVersion());
-    commands.time(request.effectiveDate(), request.occurredAt());
-    if (request.method() == CollectionTypes.Method.CHEQUE)
-      throw CollectionRuleException.invalid(
-          "Receive a cheque as an instrument; only clearing records its payment");
-    BigDecimal amount = CollectionAmounts.positive(request.amount(), row.getCurrency());
-    boolean confirmed = Boolean.TRUE.equals(request.confirmsAgreedCheque());
-    requireMethodConfirmation(row, false, confirmed);
-    row.requireMatchable(settled(row.getId()), amount);
-    requireRoomBesideCheques(row, amount);
-    periods.assertPostingAllowed(TenantContext.requireTenantId(), request.effectiveDate());
-    var payment =
-        paymentService.createPayment(
-            new CreatePaymentRequest(
-                row.getPartnerId(),
-                "INBOUND",
-                request.method().name(),
-                amount,
-                row.getCurrency(),
-                request.effectiveDate(),
-                request.bankReference(),
-                request.reason(),
-                null));
-    var match =
-        post(
-            row,
-            payment.id(),
-            null,
-            amount,
-            request.effectiveDate(),
-            request.occurredAt(),
-            actor,
-            request.reason(),
-            confirmed);
-    return receipt(request.operationId(), actor, hash, row, payment.id(), List.of(match.getId()));
   }
 
   public CollectionCommandReceipt reverse(

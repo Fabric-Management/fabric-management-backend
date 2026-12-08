@@ -31,8 +31,9 @@ import java.util.stream.Collectors;
  * The proposal of a receipt's distribution (COL-D-078), with no access to anything stored. The
  * person's own amounts come first: a {@code FIXED} line keeps what was entered and leaves the rest
  * unallocated, even when an older instalment is overdue. Only then do {@code AUTO} lines fill the
- * countable room that is left, earliest expected date first, in the order the lines were entered,
- * skipping instalments agreed by cheque, which need the person's own choice (COL-D-079).
+ * countable room that is left, in the order the lines were entered: the instalment the receipt was
+ * opened from first, then the earliest expected date. Instalments agreed by cheque are skipped, the
+ * opening one included: they need the person's own choice (COL-D-079).
  */
 final class CollectionReceiptProposal {
   static final Comparator<Candidate> ORDER =
@@ -44,11 +45,21 @@ final class CollectionReceiptProposal {
 
   private final List<PreviewLine> lines;
   private final List<Candidate> candidates;
+  private final List<Candidate> fillOrder;
   private final Map<UUID, Candidate> byId;
 
-  CollectionReceiptProposal(List<PreviewLine> lines, List<Candidate> candidates) {
+  /**
+   * @param opening the instalment the receipt was opened from, or null; it is filled first and
+   *     listed where its date puts it
+   */
+  CollectionReceiptProposal(List<PreviewLine> lines, List<Candidate> candidates, UUID opening) {
     this.lines = lines;
     this.candidates = candidates.stream().sorted(ORDER).toList();
+    // A stable sort: only the opening instalment moves, the others keep the order of their dates.
+    this.fillOrder =
+        this.candidates.stream()
+            .sorted(Comparator.comparing(value -> !value.row().getId().equals(opening)))
+            .toList();
     this.byId =
         candidates.stream()
             .collect(
@@ -108,7 +119,7 @@ final class CollectionReceiptProposal {
     var line = draft.line;
     if (incomplete(draft)) return;
     BigDecimal left = line.amount();
-    for (var target : candidates) {
+    for (var target : fillOrder) {
       if (left.signum() == 0) break;
       if (!target.row().getCurrency().equals(line.currency()) || target.requiresConfirmation())
         continue;

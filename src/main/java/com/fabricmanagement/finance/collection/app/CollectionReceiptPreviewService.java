@@ -59,7 +59,9 @@ public class CollectionReceiptPreviewService {
         currencies.isEmpty()
             ? List.<CollectionReceiptProposal.Candidate>of()
             : candidates(request, actor, write, currencies);
-    var money = new CollectionReceiptProposal(lines, candidates).result(List.copyOf(currencies));
+    var money =
+        new CollectionReceiptProposal(lines, candidates, request.targetObligationId())
+            .result(List.copyOf(currencies));
     return new Preview(money.candidates(), money.lines(), chequePreview(request, cheque, actor));
   }
 
