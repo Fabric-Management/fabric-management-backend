@@ -113,6 +113,53 @@ class CollectionChequeProposalTest {
         .containsExactly(new RowIssue(IssueCode.CHEQUE_OVERAPPLICATION, first.id()));
   }
 
+  /** TD-79 — COL-D-078: the opening instalment first, after what the person typed on it. */
+  @Test
+  void theOpeningInstalmentIsFilledFirstWithTheRoomFixedRowsLeave() {
+    var earlier = candidate(ORDER, "SO-001", "GBP", "500", DECEMBER);
+    var opening = candidate(UUID.randomUUID(), "SO-002", "GBP", "500", MARCH);
+    var fixed =
+        new Line(
+            "2",
+            "CH-2",
+            "GBP",
+            money("400"),
+            MARCH,
+            DrawerKind.OWN,
+            LineIntent.FIXED,
+            List.of(new Application(opening.id(), money("400"))));
+    var proposal =
+        new CollectionChequeProposal(
+                List.of(row("1", "300", DECEMBER), fixed),
+                List.of(earlier, opening),
+                Set.of(),
+                CollectionChequeProposal.MAX_APPLICATIONS,
+                opening.id())
+            .result(List.of());
+    assertThat(proposal.rows().getFirst().applications())
+        .containsExactly(application(opening, "100.00"), application(earlier, "200.00"));
+    assertThat(proposal.rows().get(1).applications()).containsExactly(application(opening, "400"));
+  }
+
+  /** TD-79: with one allocation left it goes to the opening instalment, and the limit is told. */
+  @Test
+  void theLastAllocationGoesToTheOpeningInstalmentAndTheLimitIsReported() {
+    var earlier = candidate(ORDER, "SO-001", "GBP", "500", DECEMBER);
+    var opening = candidate(UUID.randomUUID(), "SO-002", "GBP", "500", MARCH);
+    var proposal =
+        new CollectionChequeProposal(
+                List.of(row("1", "600", DECEMBER)),
+                List.of(earlier, opening),
+                Set.of(),
+                1,
+                opening.id())
+            .result(List.of());
+    assertThat(proposal.rows().getFirst().applications())
+        .containsExactly(application(opening, "500.00"));
+    assertThat(proposal.rows().getFirst().unallocatedAmount()).isEqualTo("100.00");
+    assertThat(proposal.notice()).isEqualTo(PreviewNotice.RECEIPT_ALLOCATION_LIMIT);
+  }
+
   @Test
   void excludesIncompleteRowsAndWarnsOnTrimmedDuplicatesWithNoAllocation() {
     var rows =

@@ -18,25 +18,12 @@ public class CollectionCommandService {
     return CollectionQueryService.result(posting.match(id, body, actor));
   }
 
-  public CollectionDtos.Result receive(UUID id, CollectionRequests.Receipt body, UUID actor) {
-    return CollectionQueryService.result(posting.receive(id, body, actor));
-  }
-
   public CollectionDtos.Result reverse(UUID id, CollectionRequests.Reverse body, UUID actor) {
     return CollectionQueryService.result(posting.reverse(id, body, actor));
   }
 
-  public CollectionDtos.Result receiveCheque(CollectionRequests.ReceiveCheque body, UUID actor) {
-    return CollectionQueryService.result(cheques.receive(body, actor));
-  }
-
   public CollectionDtos.Result transition(UUID id, CollectionRequests.Transition body, UUID actor) {
     return CollectionQueryService.result(cheques.transition(id, body, actor));
-  }
-
-  public CollectionDtos.Result receiveForCustomer(
-      CollectionRequests.CustomerReceipt body, UUID actor) {
-    return CollectionQueryService.result(posting.receiveForCustomer(body, actor));
   }
 
   public CollectionDtos.Result allocateCheque(

@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -78,7 +79,11 @@ public class CollectionChequePreviewService {
             : candidates(tenant, request, read, write, currencies);
     var proposal =
         new CollectionChequeProposal(
-            rows, candidates, recordedReferences(tenant, request), request.budget());
+            rows,
+            candidates,
+            recordedReferences(tenant, request),
+            request.budget(),
+            request.targetObligationId());
     var coveredOrders = proposal.coveredOrders();
     if (coveredOrders.isEmpty()) return proposal.result(List.of());
 
@@ -127,8 +132,10 @@ public class CollectionChequePreviewService {
         request.rows().stream()
             .flatMap(row -> row.applications().stream())
             .map(Application::obligationId)
-            .collect(Collectors.toSet());
-    var fixed = new HashMap<UUID, CollectionChequeProposal.Candidate>();
+            .collect(Collectors.toCollection(HashSet::new));
+    // Filled first whatever its date, so it is kept even behind the leading ones.
+    if (request.targetObligationId() != null) requested.add(request.targetObligationId());
+    var kept = new HashMap<UUID, CollectionChequeProposal.Candidate>();
     var leadingByCurrency = new HashMap<String, TreeSet<CollectionChequeProposal.Candidate>>();
     forEachBatch(
         filter,
@@ -147,7 +154,7 @@ public class CollectionChequePreviewService {
             var candidate =
                 new CollectionChequeProposal.Candidate(
                     row, numbers.get(row.getOrderId()), facts.get(row.getId()).lacking(row));
-            if (requested.contains(row.getId())) fixed.put(row.getId(), candidate);
+            if (requested.contains(row.getId())) kept.put(row.getId(), candidate);
             var leading =
                 leadingByCurrency.computeIfAbsent(
                     row.getCurrency(), ignored -> new TreeSet<>(PROPOSAL_ORDER));
@@ -157,8 +164,7 @@ public class CollectionChequePreviewService {
           }
         });
     return Stream.concat(
-            leadingByCurrency.values().stream().flatMap(Collection::stream),
-            fixed.values().stream())
+            leadingByCurrency.values().stream().flatMap(Collection::stream), kept.values().stream())
         .distinct()
         .sorted(PROPOSAL_ORDER)
         .toList();

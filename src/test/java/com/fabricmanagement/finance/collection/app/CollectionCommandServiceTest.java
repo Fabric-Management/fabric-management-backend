@@ -50,16 +50,6 @@ class CollectionCommandServiceTest {
   }
 
   @Test
-  void receive_goesToPostingAndReturnsThePaymentItRecorded() {
-    var body = mock(CollectionRequests.Receipt.class);
-    var made = receipt("OBLIGATION", UUID.randomUUID(), UUID.randomUUID());
-    when(posting.receive(id, body, actor)).thenReturn(made);
-
-    assertResult(service.receive(id, body, actor), made, "OBLIGATION");
-    verifyNoMoreInteractions(cheques, overSettlements, refunds);
-  }
-
-  @Test
   void reverse_goesToPostingAndKeepsAnEmptyMatchListEmpty() {
     var body = mock(CollectionRequests.Reverse.class);
     var made = receipt("OBLIGATION", null);
@@ -71,16 +61,6 @@ class CollectionCommandServiceTest {
     assertThat(result.paymentId()).isNull();
     assertThat(result.matchIds()).isEmpty();
     verifyNoMoreInteractions(cheques, overSettlements, refunds);
-  }
-
-  @Test
-  void receiveCheque_goesToTheChequeServiceWithoutATarget() {
-    var body = mock(CollectionRequests.ReceiveCheque.class);
-    var made = receipt("CHEQUE", null);
-    when(cheques.receive(body, actor)).thenReturn(made);
-
-    assertResult(service.receiveCheque(body, actor), made, "CHEQUE");
-    verifyNoMoreInteractions(posting, overSettlements, refunds);
   }
 
   @Test

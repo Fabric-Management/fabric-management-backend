@@ -175,7 +175,10 @@ public final class CollectionReceiptDtos {
 
   @Schema(name = "FinanceCollectionReceiptLineIntent", enumAsRef = true)
   public enum LineIntent {
-    /** The system proposes, earliest expected date first (COL-D-078). */
+    /**
+     * The system proposes: the instalment the receipt was opened from first, then the earliest
+     * expected date (COL-D-078).
+     */
     AUTO,
     /** The amounts the person entered stand; the rest stays unallocated. */
     FIXED,
@@ -186,7 +189,10 @@ public final class CollectionReceiptDtos {
   @Schema(name = "FinanceCollectionReceiptPreviewRequest")
   public record PreviewRequest(
       @NotNull @Schema(requiredMode = Schema.RequiredMode.REQUIRED) UUID partnerId,
-      @Schema(nullable = true, description = "The instalment the form was opened from")
+      @Schema(
+              nullable = true,
+              description =
+                  "The instalment the form was opened from; a proposal fills it before the others")
           UUID targetObligationId,
       @Schema(description = "With a target: also list the debtor's other open instalments")
           boolean includeOtherObligations,

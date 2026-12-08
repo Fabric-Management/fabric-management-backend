@@ -1463,29 +1463,17 @@ class CollectionReceiptIT extends AbstractIntegrationTest {
   }
 
   private void holdCheque(UUID obligation, String amount) {
-    long version =
-        in(() -> obligations.findByTenantIdAndId(tenant, obligation).orElseThrow().getVersion());
-    in(
-        () ->
-            cheques.receive(
-                new CollectionRequests.ReceiveCheque(
-                    UUID.randomUUID(),
-                    partner,
-                    "GBP",
-                    new BigDecimal(amount),
-                    NOV_20,
-                    NOV_20.plusMonths(3),
-                    "NORTHBANK-000417",
-                    "Signed instrument scan",
-                    AT,
-                    "Buyer handed a cheque to finance",
-                    List.of(
-                        new CollectionRequests.Application(
-                            obligation, version, new BigDecimal(amount))),
-                    DrawerKind.OWN,
-                    null,
-                    null),
-                actor));
+    save(
+        request(
+            UUID.randomUUID(),
+            cheque(
+                "held",
+                amount,
+                "NORTHBANK-000417",
+                NOV_20.plusMonths(3),
+                DrawerKind.OWN,
+                null,
+                of(obligation, amount))));
   }
 
   private long count(String table) {

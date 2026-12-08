@@ -31,6 +31,7 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.access.AccessDeniedException;
 
 /**
  * The PAYMENT-PLAN-8 handover service cases, pointed at the receipt (PAYMENT-PLAN-16 S3): shape
@@ -159,6 +160,51 @@ class CollectionReceiptServiceTest {
             refusal -> assertThat(refusal.getErrorCode()).isEqualTo("RECEIPT_ALLOCATION_LIMIT"));
     verify(commands, never()).lock();
     verifyNoInteractions(posting, chequeTargets, cheques, numbers, receipts);
+  }
+
+  /** PAYMENT-PLAN-9 R6: a receipt without an instalment has no target, so the grant is asked. */
+  @Test
+  void aReceiptWithoutAnInstalmentStillNeedsTheFinanceWriteGrant() {
+    doThrow(new AccessDeniedException("Missing finance permission: write"))
+        .when(access)
+        .requireGrant(actor, "write");
+    assertThatThrownBy(() -> service.save(request(List.of(), cheque("cheque-1", List.of())), actor))
+        .isInstanceOf(AccessDeniedException.class);
+    verify(commands, never()).lock();
+    verifyNoInteractions(posting, payments, cheques, numbers, receipts);
+  }
+
+  /** PAYMENT-PLAN-9 C1: neither money nor a cheque is taken from a partner that may not pay. */
+  @Test
+  void aPartnerThatIsNotAWorkingCustomerHandsOverNothing() {
+    var cash =
+        new SaveLine(
+            "cash-1",
+            Method.CASH,
+            new BigDecimal("500.00"),
+            "GBP",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            List.of());
+    for (var code :
+        List.of(
+            "COLLECTION_PARTNER_NOT_FOUND",
+            "COLLECTION_PARTNER_NOT_CUSTOMER",
+            "COLLECTION_PARTNER_REMOVED")) {
+      doThrow(CollectionRuleException.conflict(code, "Refused"))
+          .when(customers)
+          .requireCustomer(customer);
+      for (var line : List.of(cash, cheque("cheque-1", List.of())))
+        assertThatThrownBy(() -> service.save(request(List.of(), line), actor))
+            .isInstanceOfSatisfying(
+                CollectionRuleException.class,
+                refusal -> assertThat(refusal.getErrorCode()).isEqualTo(code));
+    }
+    verifyNoInteractions(payments, cheques, numbers, receipts, lines);
   }
 
   private SaveRequest request(List<CollectionRequests.Version> versions, SaveLine... rows) {
