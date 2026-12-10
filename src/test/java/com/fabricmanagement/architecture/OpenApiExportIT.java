@@ -94,6 +94,8 @@ public class OpenApiExportIT extends AbstractIntegrationTest {
               "YarnReconciliationResolvedCandidateDto"),
           // FIBER-CATALOG-1: a blend has no ISO code of its own.
           new NullableReference("FiberDto", "isoCode", "FiberIsoCodeDto"),
+          new NullableReference(
+              "OrderIntakeStockPreview", "weavingReadiness", "DraftWeavingReadiness"),
           // STOCK-PREVIEW-1: a free quantity that cannot be determined is null, never a number.
           new NullableReference(
               "OrderIntakeStockPreviewLot", "free", "OrderIntakeStockPreviewQuantity"),

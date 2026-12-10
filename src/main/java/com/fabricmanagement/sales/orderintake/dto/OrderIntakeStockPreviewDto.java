@@ -39,7 +39,12 @@ public record OrderIntakeStockPreviewDto(
     @Schema(
             requiredMode = Schema.RequiredMode.REQUIRED,
             description = "Quote intents whose quantity could not be stated in the canonical unit")
-        int unconvertibleIntentCount) {
+        int unconvertibleIntentCount,
+    @Schema(
+            nullable = true,
+            description =
+                "Internal production guidance when finished stock cannot cover a fabric line")
+        DraftWeavingReadinessDto weavingReadiness) {
 
   /** Why a free quantity could not be determined. */
   @Schema(name = "OrderIntakeStockPreviewFreeIncompleteReason", enumAsRef = true)

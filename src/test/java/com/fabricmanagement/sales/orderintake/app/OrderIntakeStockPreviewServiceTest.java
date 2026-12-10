@@ -17,6 +17,12 @@ import com.fabricmanagement.inventory.lothealth.domain.ProductSpeed;
 import com.fabricmanagement.product.core.api.query.ProductSalesDefinitionQueryService;
 import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.product.core.dto.ProductSalesDefinitionDto;
+import com.fabricmanagement.product.fabric.api.facade.FabricFacade;
+import com.fabricmanagement.product.fabric.domain.vocabulary.FabricArticleStatus;
+import com.fabricmanagement.product.fabric.domain.vocabulary.FabricFormation;
+import com.fabricmanagement.product.fabric.domain.vocabulary.FabricYarnRole;
+import com.fabricmanagement.product.fabric.dto.FabricArticleDto;
+import com.fabricmanagement.product.fabric.dto.FabricYarnDto;
 import com.fabricmanagement.production.core.batch.api.query.ProposalStockQueryService;
 import com.fabricmanagement.production.core.batch.api.query.ProposalStockQueryService.PieceState;
 import com.fabricmanagement.production.core.batch.api.query.ProposalStockQueryService.ProposalLot;
@@ -27,14 +33,18 @@ import com.fabricmanagement.production.core.batch.api.query.QuoteHoldQueryServic
 import com.fabricmanagement.production.core.batch.api.query.QuoteHoldQueryService.HeldPieceView;
 import com.fabricmanagement.production.core.batch.api.query.QuoteHoldQueryService.LotIntentView;
 import com.fabricmanagement.production.core.batch.api.query.QuoteHoldQueryService.QuoteHolds;
+import com.fabricmanagement.production.core.batch.api.query.YarnFreeStockQuery;
 import com.fabricmanagement.production.core.batch.app.BatchPrimaryMeasureService;
+import com.fabricmanagement.production.core.batch.app.StockAvailabilityQueryService;
 import com.fabricmanagement.production.core.batch.domain.PrimaryMeasure;
+import com.fabricmanagement.production.core.batch.dto.StockAvailabilityDtos;
 import com.fabricmanagement.production.core.stockunit.domain.PackageType;
 import com.fabricmanagement.sales.common.exception.OrderIntakeException;
 import com.fabricmanagement.sales.orderintake.domain.QuantityProposal;
 import com.fabricmanagement.sales.orderintake.domain.proposal.ProposalReason;
 import com.fabricmanagement.sales.orderintake.domain.proposal.QuantityEvaluationResult.EvaluationStatus;
 import com.fabricmanagement.sales.orderintake.domain.proposal.QuantityOption;
+import com.fabricmanagement.sales.orderintake.dto.DraftWeavingReadinessDto.MissingEvidence;
 import com.fabricmanagement.sales.orderintake.dto.OrderIntakeStockPreviewDto;
 import com.fabricmanagement.sales.orderintake.dto.OrderIntakeStockPreviewDto.FreeIncompleteReason;
 import com.fabricmanagement.sales.orderintake.dto.OrderIntakeStockPreviewDto.HoldStatus;
@@ -93,6 +103,8 @@ class OrderIntakeStockPreviewServiceTest {
   @Mock private QuantityProposalRepository proposals;
   @Mock private QuoteHoldQueryService quoteHolds;
   @Mock private QuoteScopeQueryService quoteScopes;
+  @Mock private FabricFacade fabrics;
+  @Mock private StockAvailabilityQueryService availability;
 
   private QuantityEvaluationService evaluations;
   private OrderIntakeStockPreviewService service;
@@ -118,7 +130,9 @@ class OrderIntakeStockPreviewServiceTest {
             evaluations,
             stockQuery,
             quoteScopes,
-            org.mockito.Mockito.mock(DraftStockReadContext.class));
+            org.mockito.Mockito.mock(DraftStockReadContext.class),
+            new DraftWeavingReadinessService(
+                fabrics, stockQuery, new YarnFreeStockQuery(availability)));
     order = SalesOrder.builder().tradingPartnerId(customerId).orderNumber("SO-1").build();
     order.setId(UUID.randomUUID());
 
@@ -157,6 +171,135 @@ class OrderIntakeStockPreviewServiceTest {
   }
 
   // ── Parity with a saved line (A1) ────────────────────────────────────────
+
+  @Test
+  void assessesProductionForTheUncoveredLengthAcrossCompatibleLots() {
+    UUID yarn = UUID.randomUUID();
+    var article =
+        woven(
+            new FabricYarnDto(
+                FabricYarnRole.WARP, yarn, "Cotton 30 Ne", decimal("60"), decimal("0.180")),
+            new FabricYarnDto(
+                FabricYarnRole.WEFT, yarn, "Cotton 30 Ne", decimal("40"), decimal("0.120")));
+    when(fabrics.findArticleByProduct(productId)).thenReturn(Optional.of(article));
+    var freeLot = org.mockito.Mockito.mock(StockAvailabilityDtos.Lot.class);
+    when(freeLot.product()).thenReturn(new StockAvailabilityDtos.Product(yarn, ProductType.YARN));
+    when(freeLot.status()).thenReturn("AVAILABLE");
+    when(freeLot.primaryMeasure()).thenReturn(PrimaryMeasure.WEIGHT);
+    when(freeLot.free()).thenReturn(decimal("500"));
+    var blockedLot = org.mockito.Mockito.mock(StockAvailabilityDtos.Lot.class);
+    when(blockedLot.status()).thenReturn("ON_HOLD");
+    when(availability.lotsForProducts(Set.of(yarn))).thenReturn(List.of(freeLot, blockedLot));
+    stock(
+        lot(UUID.randomUUID(), "LOT-A", eligible("600")),
+        lot(UUID.randomUUID(), "LOT-B", eligible("400")));
+
+    var mixed = service.preview(weavingRequest(false), actor).weavingReadiness();
+    assertThat(mixed.readyStockMetres()).isEqualByComparingTo("1000");
+    assertThat(mixed.productionMetres()).isEqualByComparingTo("2000");
+    assertThat(mixed.missingEvidence())
+        .containsExactly(MissingEvidence.LOOM_CAPACITY, MissingEvidence.FINISHING_SCHEDULE);
+    assertThat(mixed.yarns())
+        .singleElement()
+        .satisfies(
+            group -> {
+              assertThat(group.freeKg()).isEqualByComparingTo("500");
+              assertThat(group.requirements())
+                  .satisfiesExactly(
+                      warp -> {
+                        assertThat(warp.role()).isEqualTo(FabricYarnRole.WARP);
+                        assertThat(warp.requiredKg()).isEqualByComparingTo("360");
+                      },
+                      weft -> {
+                        assertThat(weft.role()).isEqualTo(FabricYarnRole.WEFT);
+                        assertThat(weft.requiredKg()).isEqualByComparingTo("240");
+                      });
+            });
+
+    var singleDyeLot = service.preview(weavingRequest(true), actor).weavingReadiness();
+    assertThat(singleDyeLot.readyStockMetres()).isZero();
+    assertThat(singleDyeLot.productionMetres()).isEqualByComparingTo("3000");
+    assertThat(singleDyeLot.missingEvidence()).contains(MissingEvidence.SINGLE_DYE_LOT);
+
+    stock(lot(UUID.randomUUID(), "LOT-C", eligible("3000")));
+    assertThat(service.preview(weavingRequest(false), actor).weavingReadiness()).isNull();
+  }
+
+  @Test
+  void reportsMissingYarnEvidenceAndDoesNotTurnUnverifiedFabricStockIntoZero() {
+    UUID yarn = UUID.randomUUID();
+    when(fabrics.findArticleByProduct(productId))
+        .thenReturn(
+            Optional.of(
+                woven(
+                    new FabricYarnDto(
+                        FabricYarnRole.WARP, yarn, "Cotton 30 Ne", decimal("100"), null))));
+    stock(lot(UUID.randomUUID(), "LOT-A", piece("600", PieceState.UNKNOWN)));
+
+    var unknown = service.preview(weavingRequest(false), actor).weavingReadiness();
+    assertThat(unknown.readyStockMetres()).isNull();
+    assertThat(unknown.productionMetres()).isNull();
+    assertThat(unknown.missingEvidence())
+        .contains(
+            MissingEvidence.FINISHED_STOCK_COVERAGE,
+            MissingEvidence.WEFT_YARN,
+            MissingEvidence.YARN_CONSUMPTION);
+    assertThat(unknown.yarns())
+        .singleElement()
+        .satisfies(
+            warp -> {
+              assertThat(warp.freeKg()).isZero();
+              assertThat(warp.requirements().getFirst().requiredKg()).isNull();
+            });
+
+    stock();
+    var noStock = service.preview(weavingRequest(false), actor).weavingReadiness();
+    assertThat(noStock.readyStockMetres()).isZero();
+    assertThat(noStock.productionMetres()).isEqualByComparingTo("3000");
+  }
+
+  private OrderIntakeStockPreviewRequest weavingRequest(boolean singleLot) {
+    return new OrderIntakeStockPreviewRequest(
+        productId,
+        colorId,
+        decimal("155"),
+        "CM",
+        customerId,
+        decimal("3000"),
+        "M",
+        singleLot,
+        BigDecimal.ZERO,
+        BigDecimal.ZERO,
+        List.of());
+  }
+
+  private FabricArticleDto woven(FabricYarnDto... yarns) {
+    return new FabricArticleDto(
+        UUID.randomUUID(),
+        productId,
+        "PRD-1",
+        "Cotton gabardine",
+        null,
+        null,
+        FabricArticleStatus.ACTIVE,
+        1,
+        FabricFormation.WOVEN,
+        null,
+        null,
+        null,
+        decimal("155"),
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        List.of(yarns),
+        List.of(),
+        List.of(),
+        NOW,
+        NOW);
+  }
 
   @Test
   void theEvaluationIsTheOneASavedLineWithTheSameInputsIsStoredWith() {
@@ -371,7 +514,8 @@ class OrderIntakeStockPreviewServiceTest {
             unreadable,
             stockQuery,
             quoteScopes,
-            org.mockito.Mockito.mock(DraftStockReadContext.class));
+            org.mockito.Mockito.mock(DraftStockReadContext.class),
+            org.mockito.Mockito.mock(DraftWeavingReadinessService.class));
 
     assertThatThrownBy(() -> preview.preview(request("100", "M", false, "5", "5"), actor))
         .isInstanceOf(OrderIntakeException.class)
@@ -1066,7 +1210,8 @@ class OrderIntakeStockPreviewServiceTest {
                 evaluator,
                 stockQuery,
                 quoteScopes,
-                org.mockito.Mockito.mock(DraftStockReadContext.class))
+                org.mockito.Mockito.mock(DraftStockReadContext.class),
+                org.mockito.Mockito.mock(DraftWeavingReadinessService.class))
             .preview(request("100", "M", false, "5", "5"), actor);
     assertThat(preview.evaluation().effectiveMinHealthyPieces()).isEqualTo(6);
     assertThat(preview.evaluation().policyCode())

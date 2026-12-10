@@ -83083,6 +83083,91 @@ components:
       - ORDER_LINE
       - QUOTE_LINE
       - QUOTE_NEW_LINE
+    DraftWeavingMissingEvidence:
+      type: string
+      enum:
+      - FINISHED_STOCK_COVERAGE
+      - REQUESTED_METRES
+      - SINGLE_DYE_LOT
+      - FABRIC_SPECIFICATION
+      - CONSUMPTION_AT_FINISHED_WIDTH
+      - WARP_YARN
+      - WEFT_YARN
+      - YARN_CONSUMPTION
+      - FREE_YARN_STOCK
+      - LOOM_CAPACITY
+      - FINISHING_SCHEDULE
+    DraftWeavingReadiness:
+      type: object
+      properties:
+        missingEvidence:
+          type: array
+          items:
+            $ref: "#/components/schemas/DraftWeavingMissingEvidence"
+        productionMetres:
+          type:
+          - number
+          - "null"
+          description: Metres left against the original request; null if stock coverage
+            is undetermined
+        readyStockMetres:
+          type:
+          - number
+          - "null"
+          description: Metres in an applicable free-stock option usable in a mixed
+            stock and production plan
+        yarns:
+          type: array
+          items:
+            $ref: "#/components/schemas/DraftWeavingYarn"
+      required:
+      - missingEvidence
+      - productionMetres
+      - readyStockMetres
+      - yarns
+    DraftWeavingYarn:
+      type: object
+      properties:
+        designation:
+          type:
+          - string
+          - "null"
+        freeKg:
+          type:
+          - number
+          - "null"
+          description: "Current free stock in kg, shared by all roles listed for this\
+            \ yarn"
+        requirements:
+          type: array
+          items:
+            $ref: "#/components/schemas/DraftWeavingYarnRequirement"
+        yarnProductId:
+          type: string
+          format: uuid
+      required:
+      - designation
+      - freeKg
+      - requirements
+      - yarnProductId
+    DraftWeavingYarnRequirement:
+      type: object
+      properties:
+        requiredKg:
+          type:
+          - number
+          - "null"
+        role:
+          type: string
+          enum:
+          - WARP
+          - WEFT
+          - KNIT_FEED
+          - PILE
+          - GROUND
+      required:
+      - requiredKg
+      - role
     DsoDto:
       type: object
       description: Days sales outstanding metric
@@ -84394,6 +84479,12 @@ components:
           - string
           - "null"
           description: The yarn's designation when it was linked
+        kgPerFinishedMetre:
+          type:
+          - number
+          - "null"
+          description: Verified yarn input in kg per finished metre at the article's
+            nominal finished width
         role:
           type: string
           enum:
@@ -84415,6 +84506,13 @@ components:
     FabricYarnRequest:
       type: object
       properties:
+        kgPerFinishedMetre:
+          type:
+          - number
+          - "null"
+          description: "Verified yarn input in kg per metre of finished fabric at\
+            \ the article's nominal finished width, including production losses"
+          exclusiveMinimum: 0
         role:
           type: string
           enum:
@@ -92167,6 +92265,12 @@ components:
         unit:
           type: string
           description: The line's unit
+        weavingReadiness:
+          anyOf:
+          - $ref: "#/components/schemas/DraftWeavingReadiness"
+          - type: "null"
+          description: Internal production guidance when finished stock cannot cover
+            a fabric line
       required:
       - canonicalUnit
       - evaluation

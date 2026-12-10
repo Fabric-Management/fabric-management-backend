@@ -15,10 +15,19 @@ public record FabricYarnDto(
             nullable = true,
             description = "The yarn's designation when it was linked")
         String designation,
-    @Schema(requiredMode = Schema.RequiredMode.REQUIRED) BigDecimal sharePercent) {
+    @Schema(requiredMode = Schema.RequiredMode.REQUIRED) BigDecimal sharePercent,
+    @Schema(
+            nullable = true,
+            description =
+                "Verified yarn input in kg per finished metre at the article's nominal finished width")
+        BigDecimal kgPerFinishedMetre) {
 
   public static FabricYarnDto from(FabricArticleSpec.YarnLine line) {
     return new FabricYarnDto(
-        line.role(), line.yarnProductId(), line.designation(), line.sharePercent());
+        line.role(),
+        line.yarnProductId(),
+        line.designation(),
+        line.sharePercent(),
+        line.kgPerFinishedMetre());
   }
 }

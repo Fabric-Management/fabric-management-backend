@@ -46,12 +46,21 @@ public record FabricArticleSpec(
 
   /** One yarn: its role, the yarn product, its share of the fabric's mass and its designation. */
   public record YarnLine(
-      FabricYarnRole role, UUID yarnProductId, BigDecimal sharePercent, String designation) {
+      FabricYarnRole role,
+      UUID yarnProductId,
+      BigDecimal sharePercent,
+      String designation,
+      BigDecimal kgPerFinishedMetre) {
+    public YarnLine(
+        FabricYarnRole role, UUID yarnProductId, BigDecimal sharePercent, String designation) {
+      this(role, yarnProductId, sharePercent, designation, null);
+    }
 
     boolean sameAs(YarnLine other) {
       return role == other.role
           && Objects.equals(yarnProductId, other.yarnProductId)
-          && same(sharePercent, other.sharePercent);
+          && same(sharePercent, other.sharePercent)
+          && same(kgPerFinishedMetre, other.kgPerFinishedMetre);
     }
   }
 

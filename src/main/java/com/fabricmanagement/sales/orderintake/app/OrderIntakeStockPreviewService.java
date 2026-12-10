@@ -56,6 +56,7 @@ public class OrderIntakeStockPreviewService {
   private final ProposalStockQueryService stockQuery;
   private final QuoteScopeQueryService quoteScopes;
   private final DraftStockReadContext ownStock;
+  private final DraftWeavingReadinessService weaving;
 
   public OrderIntakeStockPreviewDto preview(OrderIntakeStockPreviewRequest request, UUID actor) {
     var own =
@@ -113,7 +114,8 @@ public class OrderIntakeStockPreviewService {
         OrderIntakeStockPreviewDto.Evaluation.from(run.evaluation().result(), readableQuotes),
         lots.stream().map(facts -> toLot(facts, units, readableQuotes)).toList(),
         totals(request, run, lots, units),
-        lots.stream().mapToInt(LotFacts::unconvertibleIntents).sum());
+        lots.stream().mapToInt(LotFacts::unconvertibleIntents).sum(),
+        weaving.assess(request, run.measure(), run.evaluation().result()));
   }
 
   private Set<UUID> readableQuotes(UUID tenantId, UUID actor, List<LotIntentView> intents) {

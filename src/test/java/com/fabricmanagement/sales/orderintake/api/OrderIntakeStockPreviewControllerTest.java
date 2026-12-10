@@ -271,6 +271,7 @@ class OrderIntakeStockPreviewControllerTest {
             new Quantity(new BigDecimal("100"), new BigDecimal("100")),
             true,
             List.of()),
-        0);
+        0,
+        null);
   }
 }
