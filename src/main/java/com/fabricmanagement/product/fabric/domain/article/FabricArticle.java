@@ -182,6 +182,11 @@ public class FabricArticle extends BaseEntity {
       throw new FabricDomainException("The usable width cannot exceed the finished width");
     }
     List<FabricArticleSpec.YarnLine> yarnLines = checkedYarns(spec.yarns());
+    if (yarnLines.stream().anyMatch(line -> line.kgPerFinishedMetre() != null)
+        && (formation != FabricFormation.WOVEN || finished == null)) {
+      throw new FabricDomainException(
+          "Yarn input per finished metre needs a woven fabric and its nominal finished width");
+    }
     List<FabricArticleSpec.CompositionLine> compositionLines =
         checkedComposition(spec.composition());
     boolean changed = normalised(spec).revisesIdentityOf(currentSpec());
@@ -340,6 +345,7 @@ public class FabricArticle extends BaseEntity {
         throw new FabricDomainException(
             "The same yarn appears twice as " + line.role() + "; give it one combined share");
       }
+      FabricArticleSpec.positiveOrNull("kgPerFinishedMetre", line.kgPerFinishedMetre());
       shares.add(FabricArticleSpec.percentage("sharePercent", line.sharePercent()));
     }
     if (FabricArticleSpec.total(shares).compareTo(HUNDRED) > 0) {

@@ -22,4 +22,15 @@ public record FabricYarnRequest(
             requiredMode = Schema.RequiredMode.REQUIRED,
             example = "60",
             description = "Share of the fabric's mass, in percent")
-        BigDecimal sharePercent) {}
+        BigDecimal sharePercent,
+    @DecimalMin(value = "0", inclusive = false)
+        @Digits(integer = 4, fraction = 6)
+        @Schema(
+            nullable = true,
+            description =
+                "Verified yarn input in kg per metre of finished fabric at the article's nominal finished width, including production losses")
+        BigDecimal kgPerFinishedMetre) {
+  public FabricYarnRequest(FabricYarnRole role, UUID yarnProductId, BigDecimal sharePercent) {
+    this(role, yarnProductId, sharePercent, null);
+  }
+}

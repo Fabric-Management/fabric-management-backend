@@ -63,7 +63,8 @@ class FabricMaterialResolver {
                     line.yarnProductId(),
                     line.sharePercent(),
                     designation(
-                        found.get(line.yarnProductId()), summaries.get(line.yarnProductId()))))
+                        found.get(line.yarnProductId()), summaries.get(line.yarnProductId())),
+                    line.kgPerFinishedMetre()))
         .toList();
   }
 

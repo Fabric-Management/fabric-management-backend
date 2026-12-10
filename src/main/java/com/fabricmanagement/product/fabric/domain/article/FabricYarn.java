@@ -40,6 +40,9 @@ public class FabricYarn extends BaseEntity {
   @Column(name = "share_percent", nullable = false, precision = 5, scale = 2)
   private BigDecimal sharePercent;
 
+  @Column(name = "kg_per_finished_metre", precision = 10, scale = 6)
+  private BigDecimal kgPerFinishedMetre;
+
   @Column(name = "yarn_designation_snapshot", length = 255)
   private String yarnDesignationSnapshot;
 
@@ -49,18 +52,20 @@ public class FabricYarn extends BaseEntity {
     this.position = position;
     this.yarnProductId = line.yarnProductId();
     this.sharePercent = line.sharePercent();
+    this.kgPerFinishedMetre = line.kgPerFinishedMetre();
     this.yarnDesignationSnapshot = line.designation();
   }
 
   void apply(FabricArticleSpec.YarnLine line) {
     this.yarnProductId = line.yarnProductId();
     this.sharePercent = line.sharePercent();
+    this.kgPerFinishedMetre = line.kgPerFinishedMetre();
     this.yarnDesignationSnapshot = line.designation();
   }
 
   FabricArticleSpec.YarnLine line() {
     return new FabricArticleSpec.YarnLine(
-        role, yarnProductId, sharePercent, yarnDesignationSnapshot);
+        role, yarnProductId, sharePercent, yarnDesignationSnapshot, kgPerFinishedMetre);
   }
 
   @Override
