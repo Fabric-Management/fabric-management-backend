@@ -370,6 +370,36 @@ class DecisionQueueSecurityIT extends OrderCoverIntegrationSupport {
   }
 
   @Test
+  void flowboardReaderWithoutSalesOrFinanceReadGetsAnEmptyPanelNotForbidden() throws Exception {
+    // TD-84: a procurement colleague opens My panel. The task is theirs, so only the missing sales
+    // and finance read scope keeps the row out, not the bucket.
+    Cover cover = governed(1);
+    var flowboardOnly = user("FlowBoard-only reader", "flowboard:read");
+    rebuild.rebuild(tenant, java.util.List.of(cover.caseId()));
+    jdbc.update(
+        """
+        insert into flowboard.task_assignee
+          (id,tenant_id,uid,task_id,user_id,assigned_by,assigned_at,is_active,
+           created_at,updated_at,version)
+        values (gen_random_uuid(),?,gen_random_uuid()::text,?,?,'SYSTEM',now(),true,now(),now(),0)
+        """,
+        tenant,
+        cover.taskId(),
+        flowboardOnly.getId());
+    authenticate(flowboardOnly);
+
+    performAuthenticated(get("/api/v1/flowboard/decisions"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.content").isEmpty());
+    performAuthenticated(get("/api/v1/flowboard/decisions/summary"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.mineCount").value(0))
+        .andExpect(jsonPath("$.data.departmentCount").value(0))
+        .andExpect(jsonPath("$.data.waitingCount").value(0))
+        .andExpect(jsonPath("$.data.unassignedCount").isEmpty());
+  }
+
+  @Test
   void callerIdentityFiltersUnknownBucketAndOversizedPageAreRejected() throws Exception {
     performAuthenticated(get("/api/v1/flowboard/decisions").param("tenantId", tenant.toString()))
         .andExpect(status().isBadRequest());

@@ -42,9 +42,10 @@ public class DecisionQueueController {
   }
 
   @GetMapping
-  @PreAuthorize(
-      "@auth.can(authentication, 'flowboard', 'read') and (@auth.can(authentication, 'sales',"
-          + " 'read') or @auth.can(authentication, 'finance', 'read'))")
+  // FE-ARCH-5c: the panel is open to every FlowBoard reader; what each row needs (sales or finance
+  // read scope) is applied per row by DecisionQueueService, which answers an empty queue to a
+  // reader with neither (TD-84).
+  @PreAuthorize("@auth.can(authentication, 'flowboard', 'read')")
   @Operation(summary = "List the caller's scoped decision queue")
   public ApiResponse<PagedResponse<DecisionQueueItem>> list(
       @RequestParam(defaultValue = "MINE") DecisionQueueBucket bucket,
@@ -60,9 +61,10 @@ public class DecisionQueueController {
   }
 
   @GetMapping("/summary")
-  @PreAuthorize(
-      "@auth.can(authentication, 'flowboard', 'read') and (@auth.can(authentication, 'sales',"
-          + " 'read') or @auth.can(authentication, 'finance', 'read'))")
+  // FE-ARCH-5c: the panel is open to every FlowBoard reader; what each row needs (sales or finance
+  // read scope) is applied per row by DecisionQueueService, which answers an empty queue to a
+  // reader with neither (TD-84).
+  @PreAuthorize("@auth.can(authentication, 'flowboard', 'read')")
   @Operation(summary = "Count the caller's decision buckets")
   public ApiResponse<DecisionQueueSummary> summary(Authentication authentication) {
     return ApiResponse.success(
