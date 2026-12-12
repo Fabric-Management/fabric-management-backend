@@ -13,9 +13,10 @@ import org.mapstruct.Mapping;
 @Mapper(config = MapStructConfig.class, imports = QualityDecisionEligibility.class)
 public interface QualityDecisionMapper {
 
-  @Mapping(target = "scope", source = "decisionScope")
-  @Mapping(target = "sequence", source = "seq")
-  QualityDecisionDto toDto(QualityDecision decision);
+  @Mapping(target = "scope", source = "decision.decisionScope")
+  @Mapping(target = "sequence", source = "decision.seq")
+  @Mapping(target = "actorName", source = "actorName")
+  QualityDecisionDto toDto(QualityDecision decision, String actorName);
 
   @Mapping(
       target = "unitStatusEligible",
