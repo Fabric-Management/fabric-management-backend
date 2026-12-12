@@ -86067,7 +86067,6 @@ components:
           enum:
           - OBLIGATION
           - CHEQUE
-          - PAYMENT
           - RECEIPT
         resourceVersion:
           type: integer

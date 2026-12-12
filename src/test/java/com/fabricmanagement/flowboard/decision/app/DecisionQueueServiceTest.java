@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.fabricmanagement.common.infrastructure.security.dto.PermissionResult;
+import com.fabricmanagement.common.infrastructure.tenant.PackageAccessPort;
 import com.fabricmanagement.flowboard.collection.app.CollectionFollowUpHealthService;
 import com.fabricmanagement.flowboard.collection.app.port.CollectionFollowUpPort;
 import com.fabricmanagement.flowboard.decision.domain.DecisionQueueBucket;
@@ -49,7 +50,8 @@ class DecisionQueueServiceTest {
           rebuild,
           clock,
           mock(CollectionFollowUpPort.class),
-          mock(CollectionFollowUpHealthService.class));
+          mock(CollectionFollowUpHealthService.class),
+          Optional.empty());
 
   @Test
   void inactiveCallerIsRejectedBeforeAnyScopeOrCountQuery() {
@@ -145,6 +147,47 @@ class DecisionQueueServiceTest {
     verify(repository, never())
         .page(any(), any(), anySet(), any(), any(), anyInt(), anyInt(), any());
     verify(repository, never()).count(any(), any(), anySet(), any(), any(), any());
+  }
+
+  @Test
+  void closedSalesPackageClosesTheRowsTheRoleWouldStillRead() {
+    // TD-86: the role keeps its sales grant, the tenant's package does not open sales.
+    arrangeCaller();
+    var packages = mock(PackageAccessPort.class);
+    when(packages.isResourceOpen(tenant, "sales")).thenReturn(false);
+    when(packages.isResourceOpen(tenant, "finance")).thenReturn(false);
+    var collections = mock(CollectionFollowUpPort.class);
+    // The caller also holds finance read, so the finance gate is the one that keeps it out.
+    var permissions =
+        new PermissionResult(
+            Map.of(
+                "flowboard", Map.of("read", DataScope.OWN, "write", DataScope.OWN),
+                "sales", Map.of("read", DataScope.GLOBAL),
+                "finance", Map.of("read", DataScope.GLOBAL)),
+            false);
+    var user = new UserPermissions(tenant, caller, "Caller", true, permissions);
+    when(eligibility.user(tenant, caller)).thenReturn(user);
+    var gated =
+        new DecisionQueueService(
+            repository,
+            reads,
+            writes,
+            users,
+            eligibility,
+            routing,
+            rebuild,
+            clock,
+            collections,
+            mock(CollectionFollowUpHealthService.class),
+            Optional.of(packages));
+
+    assertThat(gated.list(tenant, caller, DecisionQueueBucket.MINE, 0, 20).getContent()).isEmpty();
+    assertThat(gated.summary(tenant, caller).mineCount()).isZero();
+    verify(reads, never()).readScope(any(), any());
+    verify(repository, never())
+        .page(any(), any(), anySet(), any(), any(), anyInt(), anyInt(), any());
+    verify(repository, never()).count(any(), any(), anySet(), any(), any(), any());
+    verify(collections, never()).readScope(any());
   }
 
   @Test

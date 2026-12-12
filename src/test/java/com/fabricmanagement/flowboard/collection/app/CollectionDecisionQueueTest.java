@@ -49,7 +49,8 @@ class CollectionDecisionQueueTest {
               new DecisionProjectionRebuildState(),
               clock,
               source,
-              mock(CollectionFollowUpHealthService.class));
+              mock(CollectionFollowUpHealthService.class),
+              Optional.empty());
       var user =
           new RoutingUserQueryPort.UserPermissions(
               tenant,

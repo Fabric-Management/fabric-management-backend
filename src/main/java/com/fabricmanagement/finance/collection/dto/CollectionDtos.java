@@ -411,7 +411,7 @@ public final class CollectionDtos {
       })
   public record Result(
       UUID operationId,
-      @Schema(allowableValues = {"OBLIGATION", "CHEQUE", "PAYMENT", "RECEIPT"}) String resourceType,
+      @Schema(allowableValues = {"OBLIGATION", "CHEQUE", "RECEIPT"}) String resourceType,
       UUID resourceId,
       long resourceVersion,
       @Schema(nullable = true) UUID paymentId,

@@ -185,8 +185,7 @@ CREATE TABLE IF NOT EXISTS finance.collection_command_receipt (
   created_by uuid, updated_by uuid, is_active boolean NOT NULL DEFAULT true,
   deleted_at timestamptz, version bigint NOT NULL DEFAULT 0,
   operation_id uuid NOT NULL, actor_id uuid NOT NULL, request_hash varchar(64) NOT NULL,
-  -- PAYMENT: a customer receipt recorded without an order (PAYMENT-PLAN-9 R1); resource_id is the payment.
-  resource_type varchar(30) NOT NULL CHECK(resource_type IN ('OBLIGATION','CHEQUE','PAYMENT','RECEIPT')),
+  resource_type varchar(30) NOT NULL CHECK(resource_type IN ('OBLIGATION','CHEQUE','RECEIPT')),
   resource_id uuid NOT NULL, resource_version bigint NOT NULL CHECK(resource_version>=0),
   payment_id uuid, match_ids jsonb NOT NULL DEFAULT '[]',
   UNIQUE(tenant_id,id), UNIQUE(tenant_id,operation_id),
