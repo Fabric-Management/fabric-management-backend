@@ -472,9 +472,7 @@ public class OpenApiExportIT extends AbstractIntegrationTest {
         .isInstanceOfSatisfying(
             List.class,
             resourceTypes ->
-                assertThat(resourceTypes)
-                    .contains("OBLIGATION", "CHEQUE", "PAYMENT", "RECEIPT")
-                    .doesNotContain("CHEQUE_HANDOVER"));
+                assertThat(resourceTypes).containsExactly("OBLIGATION", "CHEQUE", "RECEIPT"));
     for (String schema : List.of("FinanceCollectionChequeDto", "FinanceCollectionHeldChequeDto")) {
       assertThat(schemaProperty(document, schema, "receiptId").get("type"))
           .isEqualTo(List.of("string", "null"));

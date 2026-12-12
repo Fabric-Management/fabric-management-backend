@@ -1,6 +1,7 @@
 package com.fabricmanagement.flowboard.decision.app;
 
 import com.fabricmanagement.common.infrastructure.security.PermissionKey;
+import com.fabricmanagement.common.infrastructure.tenant.PackageAccessPort;
 import com.fabricmanagement.common.infrastructure.web.AppRoutes;
 import com.fabricmanagement.common.infrastructure.web.PagedResponse;
 import com.fabricmanagement.flowboard.collection.app.CollectionFollowUpHealthService;
@@ -10,6 +11,7 @@ import com.fabricmanagement.flowboard.decision.dto.*;
 import com.fabricmanagement.flowboard.decision.infra.repository.DecisionQueueRepository;
 import com.fabricmanagement.flowboard.routing.app.RoutingEligibilityService;
 import com.fabricmanagement.flowboard.routing.domain.RoutingPoolKey;
+import com.fabricmanagement.flowboard.routing.domain.port.out.RoutingUserQueryPort;
 import com.fabricmanagement.flowboard.routing.domain.port.out.SalesOrderWriteScopePort;
 import com.fabricmanagement.flowboard.routing.infra.repository.RoutingRepository;
 import com.fabricmanagement.flowboard.task.app.DecisionBlockedException;
@@ -39,6 +41,7 @@ public class DecisionQueueService {
   private final Clock clock;
   private final CollectionFollowUpPort collections;
   private final CollectionFollowUpHealthService collectionHealth;
+  private final Optional<PackageAccessPort> packages;
 
   public DecisionQueueService(
       DecisionQueueRepository queue,
@@ -50,7 +53,8 @@ public class DecisionQueueService {
       DecisionProjectionRebuildState rebuildState,
       Clock clock,
       CollectionFollowUpPort collections,
-      CollectionFollowUpHealthService collectionHealth) {
+      CollectionFollowUpHealthService collectionHealth,
+      Optional<PackageAccessPort> packages) {
     this.queue = queue;
     this.readScopes = readScopes;
     this.writeScopes = writeScopes;
@@ -61,6 +65,7 @@ public class DecisionQueueService {
     this.clock = clock;
     this.collections = collections;
     this.collectionHealth = collectionHealth;
+    this.packages = packages;
   }
 
   @Transactional(readOnly = true)
@@ -70,7 +75,7 @@ public class DecisionQueueService {
       throw new IllegalArgumentException("Page must be non-negative and size between 1 and 100");
     }
     assertActive(tenant, caller);
-    var readScope = readScopes.readScope(tenant, caller);
+    var readScope = salesScope(tenant, caller);
     var user = eligibility.user(tenant, caller);
     if (!user.active()
         || !tenant.equals(user.tenantId())
@@ -130,7 +135,7 @@ public class DecisionQueueService {
   @Transactional(readOnly = true)
   public DecisionQueueSummary summary(UUID tenant, UUID caller) {
     assertActive(tenant, caller);
-    var readScope = readScopes.readScope(tenant, caller);
+    var readScope = salesScope(tenant, caller);
     var user = eligibility.user(tenant, caller);
     if (!user.active()
         || !tenant.equals(user.tenantId())
@@ -152,8 +157,7 @@ public class DecisionQueueService {
           clock.instant(),
           rebuildState.isRunning(tenant)
               || (queue.hasOverduePublication(tenant, DecisionQueueFreshness.LISTENERS)
-                  || (user.permissions().can("finance", "read")
-                      && collectionHealth.stale(tenant))));
+                  || financeStale(tenant, user)));
     }
     Set<UUID> departments = users.departmentIds(tenant, caller);
     return new DecisionQueueSummary(
@@ -172,7 +176,7 @@ public class DecisionQueueService {
         clock.instant(),
         rebuildState.isRunning(tenant)
             || (queue.hasOverduePublication(tenant, DecisionQueueFreshness.LISTENERS)
-                || (user.permissions().can("finance", "read") && collectionHealth.stale(tenant))));
+                || financeStale(tenant, user)));
   }
 
   private DecisionQueueItem item(
@@ -238,9 +242,29 @@ public class DecisionQueueService {
         AppRoutes.orderCoverDecision(row.orderId()));
   }
 
+  /**
+   * The row scopes read the role's permission; the endpoint's {@code @auth.can} also needs the
+   * package that owns the resource. A closed sales or finance package therefore closes its rows
+   * here too (TD-86), as it would close the sales or collection screens themselves.
+   */
+  private boolean packageOpen(UUID tenant, String resource) {
+    return packages.map(port -> port.isResourceOpen(tenant, resource)).orElse(true);
+  }
+
+  private boolean financeStale(UUID tenant, RoutingUserQueryPort.UserPermissions user) {
+    return user.permissions().can("finance", "read")
+        && packageOpen(tenant, "finance")
+        && collectionHealth.stale(tenant);
+  }
+
+  private SalesOrderReadScopePort.OrderReadScope salesScope(UUID tenant, UUID caller) {
+    if (!packageOpen(tenant, "sales")) return SalesOrderReadScopePort.OrderReadScope.none();
+    return readScopes.readScope(tenant, caller);
+  }
+
   private SalesOrderReadScopePort.OrderReadScope financeScope(UUID tenant, UUID caller) {
     var user = eligibility.user(tenant, caller);
-    if (!user.permissions().can("finance", "read"))
+    if (!user.permissions().can("finance", "read") || !packageOpen(tenant, "finance"))
       return SalesOrderReadScopePort.OrderReadScope.none();
     var scope = collections.readScope(caller);
     return scope.all()
