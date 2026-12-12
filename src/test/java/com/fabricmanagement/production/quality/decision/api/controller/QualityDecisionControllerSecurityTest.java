@@ -14,7 +14,6 @@ import com.fabricmanagement.common.infrastructure.security.SpELPermissionEvaluat
 import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.production.quality.decision.app.QualityDecisionQueryService;
 import com.fabricmanagement.production.quality.decision.app.QualityDecisionService;
-import com.fabricmanagement.production.quality.decision.domain.QualityDecision;
 import com.fabricmanagement.production.quality.decision.domain.QualityDecisionBlockedReason;
 import com.fabricmanagement.production.quality.decision.domain.QualityDecisionOrigin;
 import com.fabricmanagement.production.quality.decision.domain.QualityDecisionOutcome;
@@ -24,7 +23,6 @@ import com.fabricmanagement.production.quality.decision.dto.QualityDecisionDto;
 import com.fabricmanagement.production.quality.decision.dto.QualityDecisionOptionsDto;
 import com.fabricmanagement.production.quality.decision.dto.QualityDecisionOutcomeOptionDto;
 import com.fabricmanagement.production.quality.decision.dto.QualityRelocationTargetDto;
-import com.fabricmanagement.production.quality.decision.mapper.QualityDecisionMapper;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -55,7 +53,6 @@ class QualityDecisionControllerSecurityTest {
 
   @MockitoBean private QualityDecisionService decisionService;
   @MockitoBean private QualityDecisionQueryService queryService;
-  @MockitoBean private QualityDecisionMapper mapper;
   @MockitoBean private com.fabricmanagement.platform.auth.app.JwtService jwtService;
 
   @MockitoBean
@@ -100,39 +97,25 @@ class QualityDecisionControllerSecurityTest {
 
   @Test
   @WithMockUser
-  void supervisorWithApproveCanRecordDecision() throws Exception {
+  void supervisorWithApproveCanRecordDecisionAndSeeRecorderName() throws Exception {
     when(authEvaluator.can(any(Authentication.class), eq("quality"), eq("approve")))
         .thenReturn(true);
-    QualityDecision decision =
-        QualityDecision.create(
-            TENANT_ID,
-            BATCH_ID,
-            QualityDecisionScope.FULL_LOT,
-            QualityDecisionOutcome.RELEASED,
-            null,
-            null,
-            ACTOR_ID,
-            QualityDecisionOrigin.MANUAL,
-            null,
-            null,
-            1,
-            Instant.now());
     QualityDecisionDto dto =
         new QualityDecisionDto(
-            decision.getId(),
+            UUID.randomUUID(),
             BATCH_ID,
             QualityDecisionScope.FULL_LOT,
             QualityDecisionOutcome.RELEASED,
             null,
             null,
             ACTOR_ID,
+            "Eleanor Whitfield",
             QualityDecisionOrigin.MANUAL,
             null,
             null,
-            decision.getDecidedAt(),
+            Instant.now(),
             1);
-    when(decisionService.recordDecision(any(), any())).thenReturn(decision);
-    when(mapper.toDto(decision)).thenReturn(dto);
+    when(decisionService.recordManualDecision(eq(ACTOR_ID), any())).thenReturn(dto);
 
     mockMvc
         .perform(
@@ -145,6 +128,7 @@ class QualityDecisionControllerSecurityTest {
                     """))
         .andExpect(status().isCreated())
         .andExpect(jsonPath("$.data.actorId").value(ACTOR_ID.toString()))
+        .andExpect(jsonPath("$.data.actorName").value("Eleanor Whitfield"))
         .andExpect(jsonPath("$.data.origin").value("MANUAL"));
   }
 
