@@ -29,9 +29,13 @@ public class LineStockPortionAdapter implements LineStockPortionPort {
   @Override
   public Optional<BigDecimal> ownFinishedStock(SalesOrderLine line) {
     UUID tenantId = TenantContext.requireTenantId();
-    List<PieceAllocationPort.PieceAllocationView> held =
+    // A roll quality stopped after its cut was recorded still belongs to the line but is not
+    // finished stock it can deliver (QC-STOP-1 D2).
+    List<PieceAllocationPort.PieceAllocationView> allocated =
         allocation.activeForLine(tenantId, line.getId());
-    if (held.isEmpty()) {
+    List<PieceAllocationPort.PieceAllocationView> held =
+        allocated.stream().filter(view -> !view.qualityBlocked()).toList();
+    if (allocated.isEmpty()) {
       var selected =
           selections.findByTenantIdAndSalesOrderLineIdInAndState(
               tenantId,

@@ -58,6 +58,9 @@ class BatchOperationsServiceTest {
   @Mock private ApplicationEventPublisher applicationEventPublisher;
   @Mock private QualityDecisionService qualityDecisionService;
 
+  @Mock
+  private com.fabricmanagement.production.core.stockunit.app.StockUnitAllocationLedger unitLedger;
+
   private BatchOperationsService service;
 
   @BeforeEach
@@ -75,7 +78,8 @@ class BatchOperationsServiceTest {
             warehouseLocationPort,
             applicationEventPublisher,
             qualityDecisionService,
-            new FiberBatchSnapshotter(mock(FiberQualityQueryService.class)));
+            new FiberBatchSnapshotter(mock(FiberQualityQueryService.class)),
+            unitLedger);
   }
 
   @AfterEach

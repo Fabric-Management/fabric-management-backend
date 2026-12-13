@@ -78,7 +78,8 @@ public class StockUnitCutPlanSources {
         .findByTenantIdAndStockUnitIdInAndStatus(
             TenantContext.requireTenantId(), ids, StockUnitAllocationStatus.ACTIVE)
         .stream()
-        .filter(row -> row.getSalesOrderLineId().equals(plan.getTargetLineId()))
+        // Null-safe: a unit a work order holds has no sales line and is not this target's.
+        .filter(row -> java.util.Objects.equals(row.getSalesOrderLineId(), plan.getTargetLineId()))
         .map(StockUnitAllocation::getStockUnitId)
         .forEach(owned::add);
     return owned.containsAll(ids);
@@ -132,7 +133,9 @@ public class StockUnitCutPlanSources {
             .findByTenantIdAndStockUnitIdInAndStatus(
                 TenantContext.requireTenantId(), ids, StockUnitAllocationStatus.ACTIVE)
             .stream()
-            .filter(row -> !row.getSalesOrderLineId().equals(context.target().lineId()))
+            .filter(
+                row ->
+                    !java.util.Objects.equals(row.getSalesOrderLineId(), context.target().lineId()))
             .map(StockUnitAllocation::getStockUnitId)
             .collect(java.util.stream.Collectors.toSet());
     return pieces

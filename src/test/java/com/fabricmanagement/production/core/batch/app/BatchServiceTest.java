@@ -44,6 +44,10 @@ class BatchServiceTest {
   private static final UUID BATCH_ID = UUID.randomUUID();
 
   @Mock private com.fabricmanagement.production.core.stockunit.api.StockUnitOwnershipPort ownership;
+
+  @Mock
+  private com.fabricmanagement.production.core.stockunit.app.StockUnitAllocationLedger unitLedger;
+
   @Mock private BatchRepository batchRepository;
   @Mock private BatchReservationRepository reservationRepository;
   @Mock private BatchCertificationRepository batchCertificationRepository;
@@ -195,6 +199,71 @@ class BatchServiceTest {
     assertThat(result.getUnit()).isEqualTo("KG");
     assertThat(result.getReservedQuantity()).isEqualByComparingTo("1000");
     assertThat(batch.getReservedQuantity()).isEqualByComparingTo("1");
+  }
+
+  // ── QC-STOP-1 A1: a lot with stock units takes no quantity command ──
+
+  @Test
+  void reserve_refusesALotWithStockUnitsBeforeTheOwnershipGateAndBeforeAnyWrite() {
+    Batch batch = availableBatch(ProductType.FIBER, "KG", "500");
+    when(batchRepository.findByIdAndTenantId(BATCH_ID, TENANT_ID)).thenReturn(Optional.of(batch));
+    org.mockito.Mockito.doThrow(trackedByUnit())
+        .when(unitLedger)
+        .assertQuantityPathAllowed(TENANT_ID, batch);
+
+    assertThatThrownBy(
+            () ->
+                batchService.reserve(
+                    BATCH_ID,
+                    ReserveRequest.builder()
+                        .quantity(BigDecimal.TEN)
+                        .referenceType("WORK_ORDER")
+                        .build()))
+        .isInstanceOf(
+            com.fabricmanagement.production.core.batch.domain.exception.BatchTrackedByUnitException
+                .class)
+        .extracting("errorCode", "httpStatus")
+        .containsExactly("BATCH_TRACKED_BY_UNIT", 409);
+
+    verify(ownership, never()).assertAnonymousLotsFree(any());
+    verify(reservationRepository, never()).save(any());
+    verify(batchRepository, never()).save(any());
+    assertThat(batch.getReservedQuantity()).isEqualByComparingTo("0");
+  }
+
+  @Test
+  void consume_refusesBothFormsForALotWithStockUnits() {
+    Batch batch = availableBatch(ProductType.FIBER, "KG", "500");
+    when(batchRepository.findByIdAndTenantId(BATCH_ID, TENANT_ID)).thenReturn(Optional.of(batch));
+    org.mockito.Mockito.doThrow(trackedByUnit())
+        .when(unitLedger)
+        .assertQuantityPathAllowed(TENANT_ID, batch);
+
+    for (UUID reservationId : java.util.Arrays.asList(null, UUID.randomUUID())) {
+      assertThatThrownBy(
+              () ->
+                  batchService.consume(
+                      BATCH_ID,
+                      com.fabricmanagement.production.core.batch.dto.ConsumeRequest.builder()
+                          .quantity(BigDecimal.TEN)
+                          .reservationId(reservationId)
+                          .build()))
+          .isInstanceOf(
+              com.fabricmanagement.production.core.batch.domain.exception
+                  .BatchTrackedByUnitException.class);
+    }
+
+    verify(reservationRepository, never()).save(any());
+    verify(batchRepository, never()).save(any());
+    assertThat(batch.getConsumedQuantity()).isEqualByComparingTo("0");
+  }
+
+  private static com.fabricmanagement.production.core.batch.domain.exception
+          .BatchTrackedByUnitException
+      trackedByUnit() {
+    return new com.fabricmanagement.production.core.batch.domain.exception
+        .BatchTrackedByUnitException(
+        "Lot LOT-24011 is tracked by stock unit. Choose the units to reserve or consume.");
   }
 
   private Batch pendingQcBatch() {

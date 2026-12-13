@@ -32,6 +32,7 @@ public enum NotificationEvent {
 
   // Production
   WORK_ORDER_APPROVED(PRODUCTION),
+  STOCK_UNIT_WITHDRAWN_BY_QUALITY(PRODUCTION),
 
   // Quality
   BATCH_QC_FAILED(QUALITY),

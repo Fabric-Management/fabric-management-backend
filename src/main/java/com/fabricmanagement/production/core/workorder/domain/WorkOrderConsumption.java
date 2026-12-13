@@ -83,6 +83,12 @@ public class WorkOrderConsumption extends BaseEntity {
   @Column(name = "quality_grade_id")
   private UUID qualityGradeId;
 
+  /**
+   * The reservation this draw debited; null for a draw from stock that nobody held (QC-STOP-1 B3).
+   */
+  @Column(name = "batch_reservation_id")
+  private UUID batchReservationId;
+
   @Column(name = "consumed_at", nullable = false)
   private Instant consumedAt;
 
@@ -150,6 +156,12 @@ public class WorkOrderConsumption extends BaseEntity {
 
     consumption.setTenantId(tenantId);
     return consumption;
+  }
+
+  /** Names the reservation the draw debited, before the record is first saved. */
+  public WorkOrderConsumption againstReservation(UUID reservationId) {
+    this.batchReservationId = reservationId;
+    return this;
   }
 
   @Override

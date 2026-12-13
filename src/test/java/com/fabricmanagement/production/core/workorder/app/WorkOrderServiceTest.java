@@ -55,6 +55,7 @@ class WorkOrderServiceTest {
   @Mock private TenantFacade tenantFacade;
   @Mock private DocumentNumberGenerator documentNumberGenerator;
   @Mock private WorkOrderProductionCompletionService workOrderProductionCompletionService;
+  @Mock private WorkOrderUnitReservationService unitReservations;
 
   @Mock
   private com.fabricmanagement.common.infrastructure.persistence.SalesOrderLineFulfilmentLock

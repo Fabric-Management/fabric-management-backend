@@ -202,7 +202,9 @@ public class OrderCoverEvidenceAdapter implements OrderCoverEvidencePort {
                                   new SourceFact(
                                       source("BATCH_RESERVATION", reservation),
                                       reservation.getStatus().name(),
-                                      reservation.getReservedQuantity(),
+                                      reservation
+                                          .getReservedQuantity()
+                                          .subtract(reservation.getWithdrawnQuantity()),
                                       reservation.getUnit(),
                                       reservation.getConsumedQuantity(),
                                       reservation.getUnit(),

@@ -65,6 +65,7 @@ public class WorkOrderService {
   private final WorkOrderProductionCompletionService workOrderProductionCompletionService;
   private final SalesOrderLineFulfilmentLock fulfilmentLock;
   private final WorkOrderExecutionGuard executionGuard;
+  private final WorkOrderUnitReservationService unitReservations;
 
   /**
    * Paginated, filterable listing of WorkOrders for the current tenant.
@@ -336,6 +337,14 @@ public class WorkOrderService {
         || newStatus == WorkOrderStatus.COMPLETED) {
       executionGuard.requireExecutable(workOrder);
     }
+    boolean closing =
+        newStatus == WorkOrderStatus.CANCELLED || newStatus == WorkOrderStatus.COMPLETED;
+    if (closing) {
+      // QC-STOP-1 B3: a closing order returns the stock it still holds. The sales line, then the
+      // order row, so a draw or reservation of this order waits or sees the closed order.
+      executionGuard.lock(workOrder);
+      unitReservations.lockWorkOrder(workOrder);
+    }
 
     if (!workOrder.getStatus().canTransitionTo(newStatus)) {
       throw new WorkOrderDomainException(
@@ -346,6 +355,9 @@ public class WorkOrderService {
 
     workOrder.setStatus(newStatus);
     WorkOrder saved = workOrderRepository.save(workOrder);
+    if (closing) {
+      unitReservations.releaseHeldStock(saved, newStatus == WorkOrderStatus.COMPLETED);
+    }
     if (newStatus == WorkOrderStatus.APPROVED) {
       domainEventPublisher.publish(
           new WorkOrderApprovedEvent(
@@ -413,6 +425,8 @@ public class WorkOrderService {
 
     WorkOrder workOrder = findEntityById(workOrderId);
     executionGuard.requireExecutable(workOrder);
+    // QC-STOP-1 B3: a draw of this order waits for the completion, or the completion for it.
+    unitReservations.lockWorkOrder(workOrder);
 
     // Rule 1: Must be IN_PROGRESS
     if (workOrder.getStatus() != WorkOrderStatus.IN_PROGRESS) {
@@ -442,6 +456,9 @@ public class WorkOrderService {
     // Domain method handles transition
     workOrder.complete(totalOutput, yieldPct, actorId);
     workOrderRepository.save(workOrder);
+
+    // Stock the order still holds returns with its current quantity; recorded draws stay.
+    unitReservations.releaseHeldStock(workOrder, true);
 
     // Auto-close open lots
     List<Batch> openLots =

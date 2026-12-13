@@ -37,9 +37,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Slf4j
 public class QualityDecisionService {
 
-  private static final Set<StockUnitStatus> DECISION_ELIGIBLE_STATUSES =
-      QualityDecisionEligibility.unitStatusEligibleStatuses();
-
   private static final Set<BatchStatus> PROJECTION_BLOCKED_BATCH_STATUSES =
       EnumSet.of(
           BatchStatus.RESERVED,
@@ -53,7 +50,19 @@ public class QualityDecisionService {
   private final StockUnitRepository stockUnitRepository;
   private final QualityDecisionRepository decisionRepository;
   private final QualityDecisionUnitRepository decisionUnitRepository;
+  private final com.fabricmanagement.production.core.stockunit.api.StockUnitOwnershipPort ownership;
+  private final com.fabricmanagement.production.quality.withdrawal.app.QualityWithdrawalService
+      withdrawals;
 
+  /**
+   * Records a decision and, in the same transaction, its effect on stock.
+   *
+   * <p>QC-STOP-1 B4: the decision takes the locks of every unit writer in their order (stock gate,
+   * product, lot), so a draw, a reservation or a release of this lot runs wholly before it or
+   * wholly after it. A {@code QUARANTINED} or {@code NONCONFORMING} outcome releases the active
+   * link of each decided unit and records the withdrawal; a draw that committed first stays in
+   * history, and a draw that comes after finds the unit not released and no link to debit.
+   */
   @Transactional
   public QualityDecision recordDecision(
       TrustedDecisionContext context, QualityDecisionCommand command) {
@@ -69,6 +78,7 @@ public class QualityDecisionService {
       }
     }
 
+    ownership.lockLots(List.of(command.batchId()));
     Batch batch =
         batchRepository
             .findByIdAndTenantIdForUpdate(command.batchId(), tenantId)
@@ -82,7 +92,9 @@ public class QualityDecisionService {
     }
     assertBatchAllowsDecision(batch, command.scope());
 
-    List<StockUnit> population = lockPopulation(tenantId, command, batch);
+    Set<StockUnitStatus> eligibleStatuses =
+        QualityDecisionEligibility.unitStatusEligibleStatuses(command.scope());
+    List<StockUnit> population = lockPopulation(tenantId, command, batch, eligibleStatuses);
     validateSupersedes(tenantId, command, batch);
 
     long seq = decisionRepository.findMaxSeq(tenantId, batch.getId()) + 1;
@@ -107,13 +119,17 @@ public class QualityDecisionService {
             .map(unit -> QualityDecisionUnit.of(tenantId, decision.getId(), unit.getId()))
             .toList());
 
+    // A stopping outcome withdraws each decided unit from whoever holds it. This runs before the
+    // bulk update below, which changes the units in the database without refreshing them here.
+    withdrawals.withdraw(tenantId, decision, batch, population);
+
     List<UUID> populationIds = population.stream().map(StockUnit::getId).toList();
     int affected =
         stockUnitRepository.applyQualityDisposition(
             tenantId,
             batch.getId(),
             populationIds,
-            DECISION_ELIGIBLE_STATUSES,
+            eligibleStatuses,
             command.outcome().toDisposition());
     if (affected != populationIds.size()) {
       throw QualityDecisionException.populationDrift();
@@ -172,13 +188,15 @@ public class QualityDecisionService {
   }
 
   private List<StockUnit> lockPopulation(
-      UUID tenantId, QualityDecisionCommand command, Batch batch) {
+      UUID tenantId,
+      QualityDecisionCommand command,
+      Batch batch,
+      Set<StockUnitStatus> eligibleStatuses) {
     if (command.scope() == QualityDecisionScope.FULL_LOT) {
       long activeCount =
           stockUnitRepository.countByTenantIdAndBatchIdAndIsActiveTrue(tenantId, batch.getId());
       List<StockUnit> population =
-          stockUnitRepository.lockDecisionPopulation(
-              tenantId, batch.getId(), DECISION_ELIGIBLE_STATUSES);
+          stockUnitRepository.lockDecisionPopulation(tenantId, batch.getId(), eligibleStatuses);
       var populationCapability =
           QualityDecisionEligibility.evaluatePopulation(
               command.scope(), activeCount, population.size());
@@ -195,7 +213,7 @@ public class QualityDecisionService {
     Set<UUID> requestedIds = command.stockUnitIds();
     List<StockUnit> population =
         stockUnitRepository.lockSelectedDecisionPopulation(
-            tenantId, batch.getId(), requestedIds, DECISION_ELIGIBLE_STATUSES);
+            tenantId, batch.getId(), requestedIds, eligibleStatuses);
     var populationCapability =
         QualityDecisionEligibility.evaluatePopulation(
             command.scope(), requestedIds.size(), population.size());

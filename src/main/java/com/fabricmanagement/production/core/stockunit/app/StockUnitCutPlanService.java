@@ -289,7 +289,12 @@ public class StockUnitCutPlanService implements StockUnitCutPlanPort {
           ledger.verify(
               metadata,
               sources.unit(metadata.getCutSourceId()),
-              context.active()
+              // A source quality stopped is blocked pending reconciliation (QC-STOP-1 D2): its
+              // outputs are held for disposition and never become the target's stock.
+              sources.unit(metadata.getCutSourceId()).getQualityDisposition()
+                      == com.fabricmanagement.production.core.stockunit.domain.QualityDisposition
+                          .RELEASED
+                  && context.active()
                   && Objects.equals(context.fingerprint(), metadata.getTargetFingerprint())
                   && Objects.equals(
                       sources.unit(metadata.getCutSourceId()).getQualityGradeId(),

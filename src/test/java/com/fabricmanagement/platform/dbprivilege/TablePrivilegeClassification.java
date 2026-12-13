@@ -69,6 +69,13 @@ final class TablePrivilegeClassification {
         "production.lot_compatibility_confirmation", TablePrivilegeClass.MUTABLE_SYSTEM_PURGE);
     entries.put("production.lot_compatibility_request", TablePrivilegeClass.MUTABLE_SYSTEM_PURGE);
     entries.put("production.stock_unit_allocation", TablePrivilegeClass.MUTABLE_SYSTEM_PURGE);
+    // QC-STOP-1 unit ownership and quality withdrawal
+    entries.put("production.quality_withdrawal", TablePrivilegeClass.MUTABLE_SYSTEM_PURGE);
+    entries.put("production.quality_withdrawal_unit", TablePrivilegeClass.APPEND_ONLY_LEDGER);
+    entries.put(
+        "production.quality_withdrawal_replacement", TablePrivilegeClass.APPEND_ONLY_LEDGER);
+    entries.put(
+        "production.stock_ownership_reconciliation", TablePrivilegeClass.APPEND_ONLY_LEDGER);
     entries.put("production.work_order_hold", TablePrivilegeClass.MUTABLE_SYSTEM_PURGE);
     entries.put("sales_ord.quantity_acceptance", TablePrivilegeClass.MUTABLE_SYSTEM_PURGE);
     entries.put("sales_ord.customer_product_request", TablePrivilegeClass.MUTABLE_SYSTEM_PURGE);

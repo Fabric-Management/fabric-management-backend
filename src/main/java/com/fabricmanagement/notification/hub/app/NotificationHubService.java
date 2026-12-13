@@ -103,12 +103,55 @@ public class NotificationHubService {
       log.warn("No notification template found for eventType={} — skipping", ctx.eventType());
       return;
     }
+    enqueueAll(ctx, templates);
+  }
+
+  /**
+   * Queues one notice for each recipient and reports how many in-app notices were accepted, for a
+   * notice whose in-app copy is mandatory (QC-STOP-1 F5). Nothing is queued, on any channel, when
+   * the tenant has no active in-app template: the caller then records the notice as undelivered and
+   * can route it again once the template is restored. Other channels follow the recipient's
+   * preferences as usual.
+   *
+   * @return the number of recipients whose in-app notice was queued
+   */
+  @Transactional
+  public int notifyAllWithMandatoryInApp(
+      List<UUID> recipientIds,
+      UUID tenantId,
+      String eventType,
+      Map<String, String> payload,
+      UUID referenceId,
+      String referenceType) {
+    List<NotificationTemplate> templates =
+        templateRepo.findAllByTenantIdAndEventTypeAndIsActiveTrue(tenantId, eventType);
+    if (templates.stream().noneMatch(t -> t.getChannel() == NotificationChannel.IN_APP)) {
+      log.warn(
+          "No active in-app template for eventType={} in tenant {}; nothing queued",
+          eventType,
+          tenantId);
+      return 0;
+    }
+    int accepted = 0;
+    for (UUID recipientId : recipientIds) {
+      accepted +=
+          enqueueAll(
+              NotificationContext.of(
+                  tenantId, recipientId, eventType, payload, referenceId, referenceType),
+              templates);
+    }
+    return accepted;
+  }
+
+  /** Queues the notice on every channel the recipient takes; returns the in-app count (0 or 1). */
+  private int enqueueAll(NotificationContext ctx, List<NotificationTemplate> templates) {
 
     String locale = translationService.resolveLocaleForUser(ctx.tenantId(), ctx.recipientId());
 
     // N+1 fix: tercihi tek sorguda al, tüm template'ler için kullan
     var preference =
         prefRepo.findByUserIdAndEventType(ctx.recipientId(), ctx.eventType()).orElse(null);
+    int inApp = 0;
 
     for (NotificationTemplate template : templates) {
       if (!shouldSend(preference, template)) {
@@ -120,7 +163,11 @@ public class NotificationHubService {
       }
 
       enqueue(ctx, template, locale);
+      if (template.getChannel() == NotificationChannel.IN_APP) {
+        inApp++;
+      }
     }
+    return inApp;
   }
 
   /** Birden fazla alıcı için toplu bildirim (ör: tüm production departmanı). */

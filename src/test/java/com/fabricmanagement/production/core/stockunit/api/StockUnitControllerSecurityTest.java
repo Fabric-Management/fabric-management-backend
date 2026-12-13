@@ -38,6 +38,11 @@ class StockUnitControllerSecurityTest {
 
   @MockitoBean private StockUnitService stockUnitService;
   @MockitoBean private StockUnitQueryService stockUnitQueryService;
+
+  @MockitoBean
+  private com.fabricmanagement.production.core.workorder.app.WorkOrderConsumptionService
+      workOrderConsumptionService;
+
   @MockitoBean private com.fabricmanagement.platform.auth.app.JwtService jwtService;
 
   @MockitoBean

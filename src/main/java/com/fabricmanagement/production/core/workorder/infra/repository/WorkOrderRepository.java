@@ -49,6 +49,35 @@ public interface WorkOrderRepository
 
   Optional<WorkOrder> findByIdAndTenantIdAndIsActiveTrue(UUID id, UUID tenantId);
 
+  List<WorkOrder> findByTenantIdAndIdIn(UUID tenantId, java.util.Collection<UUID> ids);
+
+  /**
+   * Work orders that can take a stock reservation (EXE-D-002): in one of the given statuses and
+   * with no open hold on the order or on its sales line. The command checks the rest again.
+   */
+  @Query(
+      """
+      SELECT w FROM WorkOrder w
+      WHERE w.tenantId = :tenantId
+        AND w.isActive = true
+        AND w.status IN :statuses
+        AND (LOWER(w.workOrderNumber) LIKE :pattern
+             OR LOWER(COALESCE(w.productCode, '')) LIKE :pattern)
+        AND NOT EXISTS (SELECT h.id FROM WorkOrderHold h
+                        WHERE h.tenantId = w.tenantId
+                          AND h.status IN :openHolds
+                          AND (h.workOrderId = w.id OR h.salesOrderLineId = w.salesOrderLineId))
+      """)
+  Page<WorkOrder> findReservationCandidates(
+      @Param("tenantId") UUID tenantId,
+      @Param("statuses") java.util.Collection<WorkOrderStatus> statuses,
+      @Param("openHolds")
+          java.util.Collection<
+                  com.fabricmanagement.production.core.workorder.domain.WorkOrderHold.Status>
+              openHolds,
+      @Param("pattern") String pattern,
+      Pageable pageable);
+
   List<WorkOrder> findByTenantIdAndSalesOrderLineIdAndIsActiveTrueOrderByCreatedAtAsc(
       UUID tenantId, UUID salesOrderLineId);
 

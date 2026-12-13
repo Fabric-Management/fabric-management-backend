@@ -6,8 +6,10 @@ import com.fabricmanagement.production.core.workorder.app.ProductionLotService;
 import com.fabricmanagement.production.core.workorder.app.ProductionRecordService;
 import com.fabricmanagement.production.core.workorder.app.WorkOrderConsumptionService;
 import com.fabricmanagement.production.core.workorder.app.WorkOrderCostRecalculationService;
+import com.fabricmanagement.production.core.workorder.app.WorkOrderMaterialQueryService;
 import com.fabricmanagement.production.core.workorder.app.WorkOrderPlannedCostTriggerService;
 import com.fabricmanagement.production.core.workorder.app.WorkOrderService;
+import com.fabricmanagement.production.core.workorder.app.WorkOrderUnitReservationService;
 import com.fabricmanagement.production.core.workorder.domain.WorkOrderModuleType;
 import com.fabricmanagement.production.core.workorder.domain.WorkOrderStatus;
 import com.fabricmanagement.production.core.workorder.dto.ConsumeFromStockUnitRequest;
@@ -21,6 +23,9 @@ import com.fabricmanagement.production.core.workorder.dto.StartProductionRequest
 import com.fabricmanagement.production.core.workorder.dto.WorkOrderConsumptionResponse;
 import com.fabricmanagement.production.core.workorder.dto.WorkOrderConsumptionSummaryResponse;
 import com.fabricmanagement.production.core.workorder.dto.WorkOrderFilterRequest;
+import com.fabricmanagement.production.core.workorder.dto.WorkOrderMaterialDtos.ReserveWorkOrderStockUnitsRequest;
+import com.fabricmanagement.production.core.workorder.dto.WorkOrderMaterialDtos.WorkOrderReservationCandidateDto;
+import com.fabricmanagement.production.core.workorder.dto.WorkOrderMaterialDtos.WorkOrderStockReservationDto;
 import com.fabricmanagement.production.core.workorder.dto.WorkOrderRequest;
 import com.fabricmanagement.production.core.workorder.dto.WorkOrderResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -31,7 +36,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -57,6 +64,8 @@ public class WorkOrderController {
   private final ProductionRecordService productionRecordService;
   private final WorkOrderCostRecalculationService workOrderCostRecalculationService;
   private final WorkOrderPlannedCostTriggerService workOrderPlannedCostTriggerService;
+  private final WorkOrderMaterialQueryService workOrderMaterialQueryService;
+  private final WorkOrderUnitReservationService workOrderUnitReservationService;
 
   @Operation(
       summary = "Production dashboard summary",
@@ -167,14 +176,88 @@ public class WorkOrderController {
         ApiResponse.success(workOrderService.startProduction(id, request), "Production started"));
   }
 
+  @Operation(
+      operationId = "consumeStockUnitForWorkOrder",
+      summary = "Draw from a stock unit for a work order",
+      description =
+          "The order must be in progress and not held: WORK_ORDER_NOT_IN_PROGRESS (409) otherwise."
+              + " When this order holds the unit the draw runs against that exact reservation"
+              + " and the response names it with the unit's remaining quantity; pass reservationId"
+              + " to state which reservation was selected, and a different one is refused with"
+              + " STOCK_UNIT_RESERVATION_MISMATCH (409). A unit another work order or a sales"
+              + " order holds is refused with STOCK_HELD_BY_ANOTHER_OWNER (409); a reserved unit"
+              + " with no owner on record with STOCK_UNIT_OWNERSHIP_UNRESOLVED (409). A unit"
+              + " that quality has not released is refused. A reserved fabric roll is drawn as"
+              + " its whole remaining length: STOCK_UNIT_DRAW_MEASURE_UNSUPPORTED (422).")
   @PostMapping("/{id}/consume-stock-unit")
   @PreAuthorize("@auth.can(authentication, 'products', 'write')")
   public ResponseEntity<ApiResponse<WorkOrderConsumptionResponse>> consumeStockUnit(
       @PathVariable UUID id, @Valid @RequestBody ConsumeFromStockUnitRequest request) {
     var response =
         workOrderConsumptionService.consumeFromStockUnit(
-            id, request.stockUnitId(), request.amount());
+            id, request.stockUnitId(), request.amount(), request.reservationId());
     return ResponseEntity.ok(ApiResponse.success(response));
+  }
+
+  // ── Stock unit reservations (QC-STOP-1 B2, B6) ─────────────────────────────
+
+  @Operation(
+      operationId = "listWorkOrderReservationCandidates",
+      summary = "List work orders that can take a stock reservation",
+      description =
+          "Sent and in-progress work orders that are not held, newest first, searched by work"
+              + " order number or product code. consumptionAllowed tells whether the order can"
+              + " also draw now (in progress only).")
+  @GetMapping("/reservation-candidates")
+  @PreAuthorize("@auth.can(authentication, 'products', 'read')")
+  public ResponseEntity<ApiResponse<PagedResponse<WorkOrderReservationCandidateDto>>>
+      reservationCandidates(
+          @Parameter(description = "Part of a work order number or product code")
+              @RequestParam(required = false)
+              String search,
+          @ParameterObject @PageableDefault(size = 20) Pageable pageable) {
+    return ResponseEntity.ok(
+        ApiResponse.success(workOrderMaterialQueryService.reservationCandidates(search, pageable)));
+  }
+
+  @Operation(
+      operationId = "reserveStockUnitsForWorkOrder",
+      summary = "Reserve whole stock units of a lot for a work order",
+      description =
+          "Creates one reservation with one exact link per unit; all units or none. Refusals:"
+              + " WORK_ORDER_NOT_RESERVABLE (409) unless the order is sent or in progress and"
+              + " not held; STOCK_UNIT_SELECTION_EMPTY, STOCK_UNIT_DUPLICATE_SELECTION and"
+              + " STOCK_UNIT_NOT_IN_LOT (422); STOCK_UNIT_NOT_RELEASED (409) for a unit quality"
+              + " has not released; STOCK_UNIT_NOT_RESERVABLE (409) for a unit that is not"
+              + " available stock; STOCK_HELD_BY_ANOTHER_OWNER (409) when another work order or"
+              + " a sales order holds a unit, also when it was taken after the picker was"
+              + " loaded; BATCH_NOT_CONSUMABLE (422) for a lot whose status forbids it;"
+              + " BATCH_CERTIFICATION_EXPIRED (409); WORK_ORDER_HOLD_ACTIVE and"
+              + " WORK_ORDER_HOLD_PRODUCT_CHANGED (409); STOCK_UNIT_MEASURE_UNRESOLVED (422).")
+  @PostMapping("/{id}/stock-unit-reservations")
+  @PreAuthorize("@auth.can(authentication, 'products', 'write')")
+  public ResponseEntity<ApiResponse<WorkOrderStockReservationDto>> reserveStockUnits(
+      @PathVariable UUID id, @Valid @RequestBody ReserveWorkOrderStockUnitsRequest request) {
+    return ResponseEntity.status(HttpStatus.CREATED)
+        .body(
+            ApiResponse.success(
+                workOrderUnitReservationService.reserve(
+                    id, request.batchId(), request.stockUnitIds(), request.remarks())));
+  }
+
+  @Operation(
+      operationId = "listWorkOrderStockUnitReservations",
+      summary = "List the open stock reservations of a work order",
+      description =
+          "Across lots, each with the exact units it holds and the remaining quantity. A"
+              + " reservation that a quality decision emptied is no longer listed; its"
+              + " withdrawal stays readable under /quality-withdrawals.")
+  @GetMapping("/{id}/stock-unit-reservations")
+  @PreAuthorize("@auth.can(authentication, 'products', 'read')")
+  public ResponseEntity<ApiResponse<List<WorkOrderStockReservationDto>>> stockUnitReservations(
+      @PathVariable UUID id) {
+    return ResponseEntity.ok(
+        ApiResponse.success(workOrderMaterialQueryService.reservationsOfWorkOrder(id)));
   }
 
   @GetMapping("/{id}/consumptions")

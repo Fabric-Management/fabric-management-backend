@@ -49,6 +49,18 @@ public interface BatchRepository
 
   List<Batch> findByTenantIdAndIdInAndIsActiveTrue(UUID tenantId, Collection<UUID> ids);
 
+  /** Lots with stock units whose reserved counter is above zero (QC-STOP-1 B8 report). */
+  @Query(
+      """
+      SELECT b FROM Batch b
+      WHERE b.tenantId = :tenantId
+        AND b.isActive = true
+        AND b.reservedQuantity > 0
+        AND EXISTS (SELECT s.id FROM StockUnit s
+                    WHERE s.tenantId = b.tenantId AND s.batchId = b.id AND s.isActive = true)
+      """)
+  List<Batch> findUnitTrackedLotsWithReservedQuantity(@Param("tenantId") UUID tenantId);
+
   Optional<Batch> findByTenantIdAndBatchCode(UUID tenantId, String batchCode);
 
   @Query(

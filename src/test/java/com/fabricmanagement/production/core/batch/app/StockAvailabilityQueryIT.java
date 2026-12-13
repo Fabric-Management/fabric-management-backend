@@ -178,9 +178,13 @@ class StockAvailabilityQueryIT extends AbstractIntegrationTest {
     assertThat(decisionUnitRepository.countByTenantIdAndDecisionId(tenantId, decision.getId()))
         .isEqualTo(1);
 
-    assertThat(stockUnitService.reserve(received.getId()).getStatus())
-        .isEqualTo(StockUnitStatus.RESERVED);
-    stockUnitService.releaseReservation(received.getId());
+    // QC-STOP-1: a unit is reserved for a named owner only; the ownerless reserve is refused and
+    // leaves the released unit free to be drawn.
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () -> stockUnitService.reserve(received.getId()))
+        .isInstanceOf(com.fabricmanagement.production.common.exception.StockRefusalException.class)
+        .extracting("errorCode")
+        .isEqualTo("STOCK_UNIT_RESERVATION_OWNER_REQUIRED");
     stockUnitService.consume(received.getId(), BigDecimal.ONE);
     entityManager.flush();
     entityManager.clear();

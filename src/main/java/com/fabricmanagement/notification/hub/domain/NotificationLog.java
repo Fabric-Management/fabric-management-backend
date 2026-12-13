@@ -76,6 +76,13 @@ public class NotificationLog extends BaseEntity {
   @Column(name = "reference_type", length = 100)
   private String referenceType;
 
+  /**
+   * A second identifier for references that need two to open, for example a quality withdrawal
+   * shown on its work order ({@code referenceId} = work order, this = withdrawal). Null otherwise.
+   */
+  @Column(name = "reference_detail_id")
+  private UUID referenceDetailId;
+
   @Override
   protected String getModuleCode() {
     return "NL";
@@ -107,6 +114,11 @@ public class NotificationLog extends BaseEntity {
     log.referenceType = referenceType;
     log.groupId = groupId;
     return log;
+  }
+
+  public NotificationLog withReferenceDetail(UUID detailId) {
+    this.referenceDetailId = detailId;
+    return this;
   }
 
   public void markRead() {

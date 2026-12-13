@@ -22,4 +22,23 @@ public interface StockUnitAllocationRepository extends JpaRepository<StockUnitAl
 
   List<StockUnitAllocation> findByTenantIdAndSalesOrderIdAndStatusOrderByAllocatedAtAscIdAsc(
       UUID tenantId, UUID salesOrderId, StockUnitAllocationStatus status);
+
+  List<StockUnitAllocation> findByTenantIdAndBatchReservationIdAndStatusOrderByAllocatedAtAscIdAsc(
+      UUID tenantId, UUID batchReservationId, StockUnitAllocationStatus status);
+
+  List<StockUnitAllocation> findByTenantIdAndBatchReservationIdInAndStatus(
+      UUID tenantId, Collection<UUID> batchReservationIds, StockUnitAllocationStatus status);
+
+  List<StockUnitAllocation> findByTenantIdAndBatchReservationIdIn(
+      UUID tenantId, Collection<UUID> batchReservationIds);
+
+  List<StockUnitAllocation> findByTenantIdAndWorkOrderIdAndStatusOrderByAllocatedAtAscIdAsc(
+      UUID tenantId, UUID workOrderId, StockUnitAllocationStatus status);
+
+  boolean existsByTenantIdAndBatchReservationId(UUID tenantId, UUID batchReservationId);
+
+  boolean existsByTenantIdAndStockUnitIdAndConsumedQuantityGreaterThan(
+      UUID tenantId, UUID stockUnitId, java.math.BigDecimal quantity);
+
+  List<StockUnitAllocation> findByTenantIdAndIdIn(UUID tenantId, Collection<UUID> ids);
 }

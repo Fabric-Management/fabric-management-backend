@@ -7,6 +7,9 @@ import com.fabricmanagement.production.core.batch.app.BatchOperationsService;
 import com.fabricmanagement.production.core.batch.app.BatchService;
 import com.fabricmanagement.production.core.batch.domain.BatchCertificationScope;
 import com.fabricmanagement.production.core.batch.dto.*;
+import com.fabricmanagement.production.core.workorder.app.WorkOrderMaterialQueryService;
+import com.fabricmanagement.production.core.workorder.dto.WorkOrderMaterialDtos.LotStockUnitChoicesDto;
+import com.fabricmanagement.production.core.workorder.dto.WorkOrderMaterialDtos.WorkOrderStockReservationDto;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -16,6 +19,9 @@ import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springdoc.core.annotations.ParameterObject;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -39,6 +45,7 @@ public class BatchController {
   private final BatchOperationsService batchOperationsService;
   private final BatchCertificationService batchCertificationService;
   private final BatchAttributeService batchAttributeService;
+  private final WorkOrderMaterialQueryService workOrderMaterialQueryService;
 
   // ── Batch CRUD ─────────────────────────────────────────────────────────────
 
@@ -120,7 +127,10 @@ public class BatchController {
   @PostMapping("/{id}/reserve")
   @Operation(
       summary = "Reserve Batch Quantity",
-      description = "Reserves a specific quantity of a batch for a sales order or work order.")
+      description =
+          "Reserves a quantity of a lot that has no stock units. A lot with stock units is"
+              + " refused with BATCH_TRACKED_BY_UNIT (409): reserve its units for a work order"
+              + " through POST /work-orders/{id}/stock-unit-reservations.")
   @PreAuthorize("@auth.can(authentication, 'products', 'write')")
   public ResponseEntity<ApiResponse<BatchReservationDto>> reserve(
       @PathVariable UUID id, @Valid @RequestBody ReserveRequest request) {
@@ -131,7 +141,11 @@ public class BatchController {
   @DeleteMapping("/{id}/reservations/{reservationId}")
   @Operation(
       summary = "Release Batch Reservation",
-      description = "Releases a previously made reservation, returning the quantity to available.")
+      description =
+          "Releases a reservation and returns what it still holds to available stock. Units"
+              + " linked to it come back with their current quantity and quality disposition;"
+              + " recorded draws stay. A reservation that carries a sales order's allocated"
+              + " rolls is refused with RESERVATION_OWNED_BY_SALES_ORDER (409).")
   @PreAuthorize("@auth.can(authentication, 'products', 'write')")
   public ResponseEntity<ApiResponse<BatchDto>> releaseReservation(
       @PathVariable UUID id, @PathVariable UUID reservationId) {
@@ -142,7 +156,10 @@ public class BatchController {
   @PostMapping("/{id}/reservations/{reservationId}/complete")
   @Operation(
       summary = "Complete Batch Reservation",
-      description = "Marks a reservation as complete (consumed).")
+      description =
+          "Closes a reservation as fulfilled. Only its remainder returns to available stock;"
+              + " recorded draws stay. A reservation that carries a sales order's allocated"
+              + " rolls is refused with RESERVATION_OWNED_BY_SALES_ORDER (409).")
   @PreAuthorize("@auth.can(authentication, 'products', 'write')")
   public ResponseEntity<ApiResponse<BatchDto>> completeReservation(
       @PathVariable UUID id, @PathVariable UUID reservationId) {
@@ -161,12 +178,68 @@ public class BatchController {
     return ResponseEntity.ok(ApiResponse.success(reservations));
   }
 
+  // ── Stock units of a lot, for work orders (QC-STOP-1 B6) ───────────────────
+
+  @GetMapping("/{id}/reservable-stock-units")
+  @Operation(
+      operationId = "listReservableStockUnits",
+      summary = "List the units of a lot a work order can reserve",
+      description =
+          "Released units of the lot that nobody holds: whole units and, for fibre, partly used"
+              + " bales. Searched by barcode; paged. The capability says why the lot cannot be"
+              + " reserved now. The command applies the same rules again when it runs.")
+  @PreAuthorize("@auth.can(authentication, 'products', 'read')")
+  public ResponseEntity<ApiResponse<LotStockUnitChoicesDto>> reservableStockUnits(
+      @PathVariable UUID id,
+      @Parameter(description = "Part of a barcode") @RequestParam(required = false) String search,
+      @ParameterObject @PageableDefault(size = 20) Pageable pageable) {
+    return ResponseEntity.ok(
+        ApiResponse.success(workOrderMaterialQueryService.reservableUnits(id, search, pageable)));
+  }
+
+  @GetMapping("/{id}/consumable-stock-units")
+  @Operation(
+      operationId = "listDirectlyConsumableStockUnits",
+      summary = "List the units of a lot that can be drawn without a reservation",
+      description =
+          "Released units of the lot that no work order or sales order holds. A unit an active"
+              + " owner holds, partly used or not, is never listed here: it appears under its own"
+              + " reservation.")
+  @PreAuthorize("@auth.can(authentication, 'products', 'read')")
+  public ResponseEntity<ApiResponse<LotStockUnitChoicesDto>> consumableStockUnits(
+      @PathVariable UUID id,
+      @Parameter(description = "Part of a barcode") @RequestParam(required = false) String search,
+      @ParameterObject @PageableDefault(size = 20) Pageable pageable) {
+    return ResponseEntity.ok(
+        ApiResponse.success(
+            workOrderMaterialQueryService.directlyConsumableUnits(id, search, pageable)));
+  }
+
+  @GetMapping("/{id}/work-order-reservations")
+  @Operation(
+      operationId = "listLotWorkOrderReservations",
+      summary = "List the open work-order reservations of a lot",
+      description =
+          "Each reservation with the exact units it holds, what was reserved and drawn, and what"
+              + " remains. A partly used unit stays under the reservation that holds it."
+              + " Optionally limited to one work order.")
+  @PreAuthorize("@auth.can(authentication, 'products', 'read')")
+  public ResponseEntity<ApiResponse<List<WorkOrderStockReservationDto>>> workOrderReservations(
+      @PathVariable UUID id, @RequestParam(required = false) UUID workOrderId) {
+    return ResponseEntity.ok(
+        ApiResponse.success(workOrderMaterialQueryService.reservationsOfLot(id, workOrderId)));
+  }
+
   // ── Consume ────────────────────────────────────────────────────────────────
 
   @PostMapping("/{id}/consume")
   @Operation(
       summary = "Consume Batch Quantity",
-      description = "Directly consumes a quantity from the batch (bypassing reservation).")
+      description =
+          "Consumes a quantity of a lot that has no stock units, from a reservation or from"
+              + " available stock. A lot with stock units is refused with BATCH_TRACKED_BY_UNIT"
+              + " (409) in both forms: a draw names the unit, through"
+              + " POST /work-orders/{id}/consume-stock-unit.")
   @PreAuthorize("@auth.can(authentication, 'products', 'write')")
   public ResponseEntity<ApiResponse<BatchDto>> consume(
       @PathVariable UUID id, @Valid @RequestBody ConsumeRequest request) {

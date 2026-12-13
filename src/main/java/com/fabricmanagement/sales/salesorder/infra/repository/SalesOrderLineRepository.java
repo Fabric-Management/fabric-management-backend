@@ -27,6 +27,8 @@ public interface SalesOrderLineRepository extends JpaRepository<SalesOrderLine, 
 
   List<SalesOrderLine> findByLineStatusAndIsActiveTrue(SalesOrderLineStatus lineStatus);
 
+  List<SalesOrderLine> findByTenantIdAndIdIn(UUID tenantId, java.util.Collection<UUID> ids);
+
   /**
    * Used by RuleEngine: all PENDING lines for a specific SalesOrder that need recipe assignment.
    */

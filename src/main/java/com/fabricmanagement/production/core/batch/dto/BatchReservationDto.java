@@ -25,6 +25,10 @@ public class BatchReservationDto {
   private String referenceType;
   private BigDecimal reservedQuantity;
   private BigDecimal consumedQuantity;
+
+  /** Returned to the lot because a quality decision withdrew units of it (QC-STOP-1 R1). */
+  private BigDecimal withdrawnQuantity;
+
   private BigDecimal remainingQuantity;
   private String unit;
   private ReservationStatus status;
@@ -46,6 +50,7 @@ public class BatchReservationDto {
         .referenceType(entity.getReferenceType())
         .reservedQuantity(entity.getReservedQuantity())
         .consumedQuantity(entity.getConsumedQuantity())
+        .withdrawnQuantity(entity.getWithdrawnQuantity())
         .remainingQuantity(entity.getRemainingQuantity())
         .unit(entity.getUnit())
         .status(entity.getStatus())

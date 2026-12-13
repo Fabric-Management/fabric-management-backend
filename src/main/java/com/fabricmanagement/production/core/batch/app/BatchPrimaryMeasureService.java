@@ -15,6 +15,17 @@ public class BatchPrimaryMeasureService {
   private static final BigDecimal ONE_THOUSAND = new BigDecimal("1000");
   private static final BigDecimal ONE_HUNDRED = new BigDecimal("100");
 
+  /**
+   * Decimal places that lot, reservation, allocation and stock-unit quantities are stored with
+   * ({@code NUMERIC(15,3)}). A movement that needs more is refused, never rounded (QC-STOP-1 R3).
+   */
+  public static final int PERSISTED_SCALE = 3;
+
+  /** Whether a quantity can be stored exactly at {@link #PERSISTED_SCALE} decimal places. */
+  public static boolean isRepresentable(BigDecimal quantity) {
+    return quantity != null && quantity.stripTrailingZeros().scale() <= PERSISTED_SCALE;
+  }
+
   public Resolution resolve(Batch batch) {
     if (batch == null) {
       throw new IllegalArgumentException("Batch is required");
