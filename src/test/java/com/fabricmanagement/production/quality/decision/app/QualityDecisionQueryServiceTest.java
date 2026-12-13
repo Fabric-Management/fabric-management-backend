@@ -6,10 +6,12 @@ import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
 import com.fabricmanagement.common.infrastructure.web.exception.NotFoundException;
+import com.fabricmanagement.platform.user.app.UserQueryService;
 import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
 import com.fabricmanagement.production.core.batch.domain.port.QualityRelocationTarget;
@@ -21,14 +23,19 @@ import com.fabricmanagement.production.core.stockunit.domain.StockUnit;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnitStatus;
 import com.fabricmanagement.production.core.stockunit.infra.repository.StockUnitRepository;
 import com.fabricmanagement.production.quality.decision.domain.ManualQualityReasonCode;
+import com.fabricmanagement.production.quality.decision.domain.QualityDecision;
 import com.fabricmanagement.production.quality.decision.domain.QualityDecisionBlockedReason;
+import com.fabricmanagement.production.quality.decision.domain.QualityDecisionOrigin;
 import com.fabricmanagement.production.quality.decision.domain.QualityDecisionOutcome;
+import com.fabricmanagement.production.quality.decision.domain.QualityDecisionScope;
 import com.fabricmanagement.production.quality.decision.domain.QualityReasonCode;
+import com.fabricmanagement.production.quality.decision.dto.QualityDecisionDto;
 import com.fabricmanagement.production.quality.decision.infra.repository.QualityDecisionRepository;
 import com.fabricmanagement.production.quality.decision.mapper.QualityDecisionMapper;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -51,6 +58,7 @@ class QualityDecisionQueryServiceTest {
   @Mock private StockUnitRepository stockUnitRepository;
   @Mock private BatchRepository batchRepository;
   @Mock private WarehouseLocationPort warehouseLocationPort;
+  @Mock private UserQueryService users;
 
   private QualityDecisionQueryService service;
 
@@ -63,12 +71,92 @@ class QualityDecisionQueryServiceTest {
             stockUnitRepository,
             batchRepository,
             warehouseLocationPort,
-            Mappers.getMapper(QualityDecisionMapper.class));
+            Mappers.getMapper(QualityDecisionMapper.class),
+            users);
   }
 
   @AfterEach
   void clearTenant() {
     TenantContext.clear();
+  }
+
+  @Test
+  void resolvesBothRecordersWithOneTenantScopedLookupForThePage() {
+    var batchId = UUID.randomUUID();
+    var firstActorId = UUID.randomUUID();
+    var secondActorId = UUID.randomUUID();
+    var pageable = PageRequest.of(0, 2);
+    when(decisionRepository.findByTenantIdAndBatchIdOrderByDecidedAtDescSeqDesc(
+            TENANT_ID, batchId, pageable))
+        .thenReturn(
+            new PageImpl<>(
+                List.of(
+                    manualDecision(batchId, firstActorId, 4),
+                    manualDecision(batchId, secondActorId, 3)),
+                pageable,
+                4));
+    var actorIds = Set.of(firstActorId, secondActorId);
+    when(users.findRecordedActorNames(TENANT_ID, actorIds))
+        .thenReturn(Map.of(firstActorId, "Eleanor Whitfield", secondActorId, "Oliver Shaw"));
+
+    var page = service.getHistory(batchId, pageable);
+
+    assertThat(page.getContent())
+        .extracting(QualityDecisionDto::actorName)
+        .containsExactly("Eleanor Whitfield", "Oliver Shaw");
+    assertThat(page.getTotalElements()).isEqualTo(4);
+    verify(users).findRecordedActorNames(TENANT_ID, actorIds);
+    verifyNoMoreInteractions(users);
+  }
+
+  @Test
+  void keepsTheAuditIdWhenTheTenantHasNoRecorderName() {
+    var batchId = UUID.randomUUID();
+    var unknownActorId = UUID.randomUUID();
+    var pageable = PageRequest.of(0, 20);
+    when(decisionRepository.findByTenantIdAndBatchIdOrderByDecidedAtDescSeqDesc(
+            TENANT_ID, batchId, pageable))
+        .thenReturn(
+            new PageImpl<>(
+                List.of(
+                    manualDecision(batchId, unknownActorId, 2), manualDecision(batchId, null, 1)),
+                pageable,
+                2));
+    when(users.findRecordedActorNames(TENANT_ID, Set.of(unknownActorId))).thenReturn(Map.of());
+
+    var decisions = service.getHistory(batchId, pageable).getContent();
+
+    assertThat(decisions.getFirst().actorId()).isEqualTo(unknownActorId);
+    assertThat(decisions).extracting(QualityDecisionDto::actorName).containsExactly(null, null);
+  }
+
+  @Test
+  void resolvesTheRecorderOfANewDecision() {
+    var actorId = UUID.randomUUID();
+    var decision = manualDecision(UUID.randomUUID(), actorId, 1);
+    when(users.findRecordedActorNames(TENANT_ID, Set.of(actorId)))
+        .thenReturn(Map.of(actorId, "Eleanor Whitfield"));
+
+    var result = service.describeRecordedDecision(decision);
+
+    assertThat(result.actorId()).isEqualTo(actorId);
+    assertThat(result.actorName()).isEqualTo("Eleanor Whitfield");
+  }
+
+  private QualityDecision manualDecision(UUID batchId, UUID actorId, long sequence) {
+    return QualityDecision.create(
+        TENANT_ID,
+        batchId,
+        QualityDecisionScope.FULL_LOT,
+        QualityDecisionOutcome.RELEASED,
+        null,
+        null,
+        actorId,
+        QualityDecisionOrigin.MANUAL,
+        null,
+        null,
+        sequence,
+        Instant.parse("2026-07-21T08:00:00Z"));
   }
 
   @Test

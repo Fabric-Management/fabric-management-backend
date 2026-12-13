@@ -97264,6 +97264,10 @@ components:
         actorId:
           type: string
           format: uuid
+        actorName:
+          type:
+          - string
+          - "null"
         batchId:
           type: string
           format: uuid

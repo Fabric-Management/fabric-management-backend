@@ -5,7 +5,6 @@ import com.fabricmanagement.common.infrastructure.web.ApiResponse;
 import com.fabricmanagement.common.infrastructure.web.PagedResponse;
 import com.fabricmanagement.production.quality.decision.app.QualityDecisionQueryService;
 import com.fabricmanagement.production.quality.decision.app.QualityDecisionService;
-import com.fabricmanagement.production.quality.decision.app.TrustedDecisionContext;
 import com.fabricmanagement.production.quality.decision.dto.QualityBatchSummaryDto;
 import com.fabricmanagement.production.quality.decision.dto.QualityDecisionDto;
 import com.fabricmanagement.production.quality.decision.dto.QualityDecisionOptionsDto;
@@ -13,7 +12,6 @@ import com.fabricmanagement.production.quality.decision.dto.QualityDecisionUnitD
 import com.fabricmanagement.production.quality.decision.dto.QualityQueueItemDto;
 import com.fabricmanagement.production.quality.decision.dto.QualityRelocationTargetDto;
 import com.fabricmanagement.production.quality.decision.dto.RecordQualityDecisionRequest;
-import com.fabricmanagement.production.quality.decision.mapper.QualityDecisionMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -41,7 +39,6 @@ public class QualityDecisionController {
 
   private final QualityDecisionService decisionService;
   private final QualityDecisionQueryService queryService;
-  private final QualityDecisionMapper mapper;
 
   @PostMapping("/batches/{batchId}/decisions")
   @PreAuthorize("@auth.can(authentication, 'quality', 'approve')")
@@ -49,11 +46,9 @@ public class QualityDecisionController {
   public ResponseEntity<ApiResponse<QualityDecisionDto>> record(
       @PathVariable UUID batchId, @Valid @RequestBody RecordQualityDecisionRequest request) {
     var decision =
-        decisionService.recordDecision(
-            TrustedDecisionContext.manual(TenantContext.getCurrentUserId()),
-            request.toCommand(batchId));
-    return ResponseEntity.status(HttpStatus.CREATED)
-        .body(ApiResponse.success(mapper.toDto(decision)));
+        decisionService.recordManualDecision(
+            TenantContext.getCurrentUserId(), request.toCommand(batchId));
+    return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(decision));
   }
 
   @GetMapping("/queue")
@@ -89,8 +84,7 @@ public class QualityDecisionController {
   public ResponseEntity<ApiResponse<PagedResponse<QualityDecisionDto>>> history(
       @PathVariable UUID batchId, @ParameterObject @PageableDefault(size = 20) Pageable pageable) {
     return ResponseEntity.ok(
-        ApiResponse.success(
-            PagedResponse.from(queryService.getHistory(batchId, pageable), mapper::toDto)));
+        ApiResponse.success(PagedResponse.from(queryService.getHistory(batchId, pageable))));
   }
 
   @GetMapping("/batches/{batchId}/summary")

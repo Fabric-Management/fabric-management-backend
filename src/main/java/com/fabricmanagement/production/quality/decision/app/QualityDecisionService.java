@@ -19,6 +19,7 @@ import com.fabricmanagement.production.quality.decision.domain.QualityDecisionSc
 import com.fabricmanagement.production.quality.decision.domain.QualityDecisionUnit;
 import com.fabricmanagement.production.quality.decision.domain.QualityReasonCode;
 import com.fabricmanagement.production.quality.decision.domain.exception.QualityDecisionException;
+import com.fabricmanagement.production.quality.decision.dto.QualityDecisionDto;
 import com.fabricmanagement.production.quality.decision.infra.repository.QualityDecisionRepository;
 import com.fabricmanagement.production.quality.decision.infra.repository.QualityDecisionUnitRepository;
 import java.math.BigDecimal;
@@ -53,6 +54,13 @@ public class QualityDecisionService {
   private final com.fabricmanagement.production.core.stockunit.api.StockUnitOwnershipPort ownership;
   private final com.fabricmanagement.production.quality.withdrawal.app.QualityWithdrawalService
       withdrawals;
+  private final QualityDecisionQueryService queryService;
+
+  @Transactional
+  public QualityDecisionDto recordManualDecision(UUID actorId, QualityDecisionCommand command) {
+    var decision = recordDecision(TrustedDecisionContext.manual(actorId), command);
+    return queryService.describeRecordedDecision(decision);
+  }
 
   /**
    * Records a decision and, in the same transaction, its effect on stock.

@@ -2,6 +2,7 @@ package com.fabricmanagement.production.quality.decision.app;
 
 import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
 import com.fabricmanagement.common.infrastructure.web.exception.NotFoundException;
+import com.fabricmanagement.platform.user.app.UserQueryService;
 import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
 import com.fabricmanagement.production.core.batch.domain.port.WarehouseLocationPort;
@@ -17,6 +18,7 @@ import com.fabricmanagement.production.quality.decision.domain.QualityDecisionRe
 import com.fabricmanagement.production.quality.decision.domain.QualityDecisionScope;
 import com.fabricmanagement.production.quality.decision.domain.QualityReasonCode;
 import com.fabricmanagement.production.quality.decision.dto.QualityBatchSummaryDto;
+import com.fabricmanagement.production.quality.decision.dto.QualityDecisionDto;
 import com.fabricmanagement.production.quality.decision.dto.QualityDecisionOptionsDto;
 import com.fabricmanagement.production.quality.decision.dto.QualityDecisionOutcomeOptionDto;
 import com.fabricmanagement.production.quality.decision.dto.QualityDecisionReasonOptionDto;
@@ -29,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.data.domain.Page;
@@ -45,18 +48,21 @@ public class QualityDecisionQueryService {
   private final BatchRepository batchRepository;
   private final WarehouseLocationPort warehouseLocationPort;
   private final QualityDecisionMapper mapper;
+  private final UserQueryService users;
 
   public QualityDecisionQueryService(
       QualityDecisionRepository decisionRepository,
       StockUnitRepository stockUnitRepository,
       BatchRepository batchRepository,
       WarehouseLocationPort warehouseLocationPort,
-      QualityDecisionMapper mapper) {
+      QualityDecisionMapper mapper,
+      UserQueryService users) {
     this.decisionRepository = decisionRepository;
     this.stockUnitRepository = stockUnitRepository;
     this.batchRepository = batchRepository;
     this.warehouseLocationPort = warehouseLocationPort;
     this.mapper = mapper;
+    this.users = users;
   }
 
   public Page<QualityQueueItemDto> getQueue(Pageable pageable) {
@@ -79,9 +85,34 @@ public class QualityDecisionQueryService {
                     row.getBatchCreatedAt()));
   }
 
-  public Page<QualityDecision> getHistory(UUID batchId, Pageable pageable) {
-    return decisionRepository.findByTenantIdAndBatchIdOrderByDecidedAtDescSeqDesc(
-        TenantContext.requireTenantId(), batchId, pageable);
+  public Page<QualityDecisionDto> getHistory(UUID batchId, Pageable pageable) {
+    UUID tenantId = TenantContext.requireTenantId();
+    var decisions =
+        decisionRepository.findByTenantIdAndBatchIdOrderByDecidedAtDescSeqDesc(
+            tenantId, batchId, pageable);
+    Set<UUID> actorIds =
+        decisions.getContent().stream()
+            .map(QualityDecision::getActorId)
+            .filter(Objects::nonNull)
+            .collect(Collectors.toSet());
+    Map<UUID, String> actorNames =
+        actorIds.isEmpty() ? Map.of() : users.findRecordedActorNames(tenantId, actorIds);
+    return decisions.map(
+        decision -> {
+          UUID actorId = decision.getActorId();
+          return mapper.toDto(decision, actorId == null ? null : actorNames.get(actorId));
+        });
+  }
+
+  public QualityDecisionDto describeRecordedDecision(QualityDecision decision) {
+    UUID actorId = decision.getActorId();
+    String actorName =
+        actorId == null
+            ? null
+            : users
+                .findRecordedActorNames(TenantContext.requireTenantId(), Set.of(actorId))
+                .get(actorId);
+    return mapper.toDto(decision, actorName);
   }
 
   /** Finds the original system release, including releases recorded by the former QC listener. */
