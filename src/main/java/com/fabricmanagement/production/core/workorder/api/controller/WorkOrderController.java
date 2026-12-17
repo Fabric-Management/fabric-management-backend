@@ -2,6 +2,7 @@ package com.fabricmanagement.production.core.workorder.api.controller;
 
 import com.fabricmanagement.common.infrastructure.web.ApiResponse;
 import com.fabricmanagement.common.infrastructure.web.PagedResponse;
+import com.fabricmanagement.production.core.stockunit.dto.StockUnitSelectionProblem;
 import com.fabricmanagement.production.core.workorder.app.ProductionLotService;
 import com.fabricmanagement.production.core.workorder.app.ProductionRecordService;
 import com.fabricmanagement.production.core.workorder.app.WorkOrderConsumptionService;
@@ -28,6 +29,7 @@ import com.fabricmanagement.production.core.workorder.dto.WorkOrderMaterialDtos.
 import com.fabricmanagement.production.core.workorder.dto.WorkOrderMaterialDtos.WorkOrderStockReservationDto;
 import com.fabricmanagement.production.core.workorder.dto.WorkOrderRequest;
 import com.fabricmanagement.production.core.workorder.dto.WorkOrderResponse;
+import com.fabricmanagement.production.core.workorder.dto.WorkOrderStockReservationConflictProblem;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -187,7 +189,10 @@ public class WorkOrderController {
               + " STOCK_UNIT_RESERVATION_MISMATCH (409). A unit another work order or a sales"
               + " order holds is refused with STOCK_HELD_BY_ANOTHER_OWNER (409); a reserved unit"
               + " with no owner on record with STOCK_UNIT_OWNERSHIP_UNRESOLVED (409). A unit"
-              + " that quality has not released is refused. A reserved fabric roll is drawn as"
+              + " that quality has not released is refused with STOCK_UNIT_NOT_RELEASED (422)."
+              + " Without reservationId a unit nobody holds is drawn for this order and recorded"
+              + " against it; a refused draw never falls back to another reservation or to a"
+              + " draw outside the order (EXE-D-007). A reserved fabric roll is drawn as"
               + " its whole remaining length: STOCK_UNIT_DRAW_MEASURE_UNSUPPORTED (422).")
   @PostMapping("/{id}/consume-stock-unit")
   @PreAuthorize("@auth.can(authentication, 'products', 'write')")
@@ -224,16 +229,36 @@ public class WorkOrderController {
       operationId = "reserveStockUnitsForWorkOrder",
       summary = "Reserve whole stock units of a lot for a work order",
       description =
-          "Creates one reservation with one exact link per unit; all units or none. Refusals:"
-              + " WORK_ORDER_NOT_RESERVABLE (409) unless the order is sent or in progress and"
-              + " not held; STOCK_UNIT_SELECTION_EMPTY, STOCK_UNIT_DUPLICATE_SELECTION and"
-              + " STOCK_UNIT_NOT_IN_LOT (422); STOCK_UNIT_NOT_RELEASED (409) for a unit quality"
-              + " has not released; STOCK_UNIT_NOT_RESERVABLE (409) for a unit that is not"
-              + " available stock; STOCK_HELD_BY_ANOTHER_OWNER (409) when another work order or"
-              + " a sales order holds a unit, also when it was taken after the picker was"
-              + " loaded; BATCH_NOT_CONSUMABLE (422) for a lot whose status forbids it;"
-              + " BATCH_CERTIFICATION_EXPIRED (409); WORK_ORDER_HOLD_ACTIVE and"
-              + " WORK_ORDER_HOLD_PRODUCT_CHANGED (409); STOCK_UNIT_MEASURE_UNRESOLVED (422).")
+          "Creates one reservation with one exact link per unit; all units or none. The request:"
+              + " STOCK_UNIT_SELECTION_EMPTY and STOCK_UNIT_DUPLICATE_SELECTION (422). The order"
+              + " and the lot: WORK_ORDER_NOT_RESERVABLE unless the order is sent or in progress,"
+              + " WORK_ORDER_HOLD_ACTIVE, WORK_ORDER_HOLD_PRODUCT_CHANGED and"
+              + " BATCH_CERTIFICATION_EXPIRED (409); BATCH_NOT_CONSUMABLE and"
+              + " STOCK_UNIT_MEASURE_UNRESOLVED (422) for a lot whose status or measure forbids"
+              + " it. Then every submitted unit is judged under the locks: if any is refused,"
+              + " nothing is reserved and the answer is 409 STOCK_UNIT_SELECTION_INVALID with"
+              + " invalidStockUnits, each refused unit once in the order submitted with its"
+              + " reasonCode (STOCK_HELD_BY_ANOTHER_OWNER, also for a unit taken after the picker"
+              + " was loaded; STOCK_UNIT_NOT_RELEASED; STOCK_UNIT_NOT_RESERVABLE;"
+              + " STOCK_UNIT_MEASURE_UNRESOLVED; STOCK_MOVEMENT_PRECISION_UNSUPPORTED). An"
+              + " identifier that is not a unit of this lot, whether missing, inactive, of another"
+              + " lot or of another tenant, is answered only as STOCK_UNIT_NOT_IN_LOT without a"
+              + " barcode.")
+  @io.swagger.v3.oas.annotations.responses.ApiResponse(
+      responseCode = "201",
+      description = "The reservation with its exact units")
+  @io.swagger.v3.oas.annotations.responses.ApiResponse(
+      responseCode = "409",
+      description = StockUnitSelectionProblem.CONFLICT_RESPONSE,
+      content =
+          @io.swagger.v3.oas.annotations.media.Content(
+              mediaType = org.springframework.http.MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+              schema =
+                  @io.swagger.v3.oas.annotations.media.Schema(
+                      oneOf = {
+                        StockUnitSelectionProblem.class,
+                        WorkOrderStockReservationConflictProblem.class
+                      })))
   @PostMapping("/{id}/stock-unit-reservations")
   @PreAuthorize("@auth.can(authentication, 'products', 'write')")
   public ResponseEntity<ApiResponse<WorkOrderStockReservationDto>> reserveStockUnits(

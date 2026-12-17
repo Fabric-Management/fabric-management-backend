@@ -83,8 +83,9 @@ class ProvisionalLeaseEligibilityIT extends UnitStockITSupport {
 
     // Commands: a competing reservation, a work-order draw and a direct draw are all refused.
     Map<String, Object> before = lotCounters(lot.id());
-    assertCode(
+    assertUnitRefused(
         () -> unitReservations.reserve(competitor, lot.id(), List.of(lot.bale(1)), null),
+        lot.bale(1),
         "STOCK_HELD_BY_ANOTHER_OWNER");
     assertCode(
         () -> consumptions.consumeFromStockUnit(competitor, lot.bale(1), new BigDecimal("10")),

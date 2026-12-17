@@ -310,6 +310,17 @@ public class Batch extends BaseEntity {
   }
 
   /**
+   * Refuses a unit reservation of a lot whose operational or terminal state forbids it, whatever
+   * the units are. A selection command checks it before it judges each unit (QC-STOP-1 R6), so a
+   * lot-level refusal is never reported as a refusal of the units.
+   */
+  public void assertOpenForReleasedUnits() {
+    if (BatchStatus.BLOCKED_FOR_RELEASED_UNIT_CONSUMPTION.contains(this.status)) {
+      throw new BatchNotConsumableException(batchCode, status);
+    }
+  }
+
+  /**
    * Updates the lot counter for a reservation of specifically identified RELEASED stock units
    * (QC-STOP-1 B2).
    *
@@ -322,9 +333,7 @@ public class Batch extends BaseEntity {
     if (qty == null || qty.compareTo(BigDecimal.ZERO) <= 0) {
       throw new BatchDomainException("Reservation amount must be positive for batch " + batchCode);
     }
-    if (BatchStatus.BLOCKED_FOR_RELEASED_UNIT_CONSUMPTION.contains(this.status)) {
-      throw new BatchNotConsumableException(batchCode, status);
-    }
+    assertOpenForReleasedUnits();
     if (getAvailableQuantity().compareTo(qty) < 0) {
       throw new InsufficientStockException(getId(), batchCode, qty, getAvailableQuantity(), unit);
     }

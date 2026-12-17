@@ -158,6 +158,12 @@ public class TenantTransactionalPurgeService {
           "production.batch_finished_width_measurement",
           "production.lot_compatibility_request",
           "production.lot_compatibility_confirmation",
+          // QC-STOP-1: withdrawal rows name allocations, decisions and reservations; reconciliation
+          // rows are their audit. All go before the stock_unit_allocation they point at.
+          "production.quality_withdrawal_unit",
+          "production.quality_withdrawal_replacement",
+          "production.quality_withdrawal",
+          "production.stock_ownership_reconciliation",
           "production.stock_unit_cut_plan_operation",
           "production.stock_unit_cut_session",
           "production.stock_unit_cut_plan",

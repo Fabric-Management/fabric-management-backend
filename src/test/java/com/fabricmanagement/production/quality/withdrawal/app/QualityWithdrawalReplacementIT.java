@@ -146,8 +146,10 @@ class QualityWithdrawalReplacementIT extends UnitStockITSupport {
         .singleElement()
         .satisfies(row -> assertThat(row.id()).isEqualTo(withdrawal));
     // The bale the order still holds cannot be named as its own replacement.
-    assertThatThrownBy(() -> replacement.replace(withdrawal, request(order, lot.id(), lot.bale(1))))
-        .isInstanceOf(RuntimeException.class);
+    assertUnitRefused(
+        () -> replacement.replace(withdrawal, request(order, lot.id(), lot.bale(1))),
+        lot.bale(1),
+        "STOCK_HELD_BY_ANOTHER_OWNER");
     assertThat(withdrawals.get(withdrawal).replacementQuantity()).isEqualByComparingTo("0");
   }
 

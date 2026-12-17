@@ -99,11 +99,14 @@ class StockEligibilityParityIT extends UnitStockITSupport {
                 .totalElements())
         .isEqualTo(1);
 
-    assertCode(
+    // The command names each unit with the code the picker's exclusion stands for (R6).
+    assertUnitRefused(
         () -> unitReservations.reserve(order, lot.id(), List.of(lot.bale(0)), null),
+        lot.bale(0),
         "STOCK_HELD_BY_ANOTHER_OWNER");
-    assertCode(
+    assertUnitRefused(
         () -> unitReservations.reserve(order, lot.id(), List.of(lot.bale(1)), null),
+        lot.bale(1),
         "STOCK_UNIT_NOT_RELEASED");
     unitReservations.reserve(order, lot.id(), List.of(lot.bale(2), lot.bale(3)), null);
   }

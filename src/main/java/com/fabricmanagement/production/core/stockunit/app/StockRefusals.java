@@ -3,6 +3,9 @@ package com.fabricmanagement.production.core.stockunit.app;
 import com.fabricmanagement.common.infrastructure.web.LocalizationService;
 import com.fabricmanagement.production.common.exception.StockRefusalException;
 import com.fabricmanagement.production.core.batch.domain.exception.BatchTrackedByUnitException;
+import com.fabricmanagement.production.core.stockunit.dto.InvalidStockUnitDto;
+import com.fabricmanagement.production.core.stockunit.dto.StockUnitSelectionProblem;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -36,6 +39,12 @@ public class StockRefusals {
   public static final String REVERSAL_NOT_TRACEABLE = "STOCK_UNIT_REVERSAL_NOT_TRACEABLE";
   public static final String REQUEST_KEY_REUSED = "QUALITY_WITHDRAWAL_REQUEST_KEY_REUSED";
   public static final String PRECISION_UNSUPPORTED = "STOCK_MOVEMENT_PRECISION_UNSUPPORTED";
+
+  /** A selection with refused units (QC-STOP-1 R6): 409 with {@code invalidStockUnits}. */
+  public static final String SELECTION_INVALID = StockUnitSelectionProblem.CODE;
+
+  /** A unit another owner holds: a hard owner, a soft hold or a provisional lease. */
+  public static final String HELD_BY_ANOTHER_OWNER = "STOCK_HELD_BY_ANOTHER_OWNER";
 
   /*
    * Codes a capability read shares with the command that refuses for the same reason, so the
@@ -141,6 +150,19 @@ public class StockRefusals {
   /** A reservation on a lot with units that names none of them: reconcile it first (R4.2). */
   public StockRefusalException reservationUnitsUnrecorded() {
     return conflict(RESERVATION_UNITS_UNRECORDED);
+  }
+
+  /**
+   * The whole selection is refused (QC-STOP-1 R6): one entry per refused unit, in request order.
+   * The summary states only how many units were refused, so nothing about a unit outside the lot
+   * reaches the text or its arguments.
+   */
+  public StockRefusalException selectionInvalid(List<InvalidStockUnitDto> invalid) {
+    if (invalid == null || invalid.isEmpty()) {
+      throw new IllegalArgumentException("A refused selection names at least one unit");
+    }
+    StockRefusalException refusal = conflict(SELECTION_INVALID, invalid.size());
+    return refusal.withDetail(StockUnitSelectionProblem.INVALID_STOCK_UNITS, List.copyOf(invalid));
   }
 
   public StockRefusalException requestKeyReused() {

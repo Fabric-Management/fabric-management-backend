@@ -37,6 +37,22 @@ import org.springframework.transaction.annotation.Transactional;
 @Slf4j
 public class WorkOrderUnitReservationService {
 
+  /**
+   * Every 409 of the reservation command other than {@code STOCK_UNIT_SELECTION_INVALID}: the work
+   * order's status and holds, the lot's organic certificate, and the write itself (QC-STOP-1 R6,
+   * R7). Published as the closed code of {@code WorkOrderStockReservationConflictProblem}; a 409
+   * the command adds must be added here.
+   */
+  public static final List<String> GENERAL_CONFLICT_CODES =
+      List.of(
+          StockRefusals.WORK_ORDER_NOT_RESERVABLE,
+          StockRefusals.WORK_ORDER_HOLD_ACTIVE,
+          StockRefusals.WORK_ORDER_PRODUCT_CHANGED,
+          StockRefusals.CERTIFICATION_EXPIRED,
+          "OPTIMISTIC_LOCK",
+          "DATA_INTEGRITY",
+          "ILLEGAL_STATE");
+
   private final WorkOrderRepository workOrders;
   private final WorkOrderExecutionGuard executionGuard;
   private final StockUnitAllocationLedger ledger;
@@ -66,6 +82,9 @@ public class WorkOrderUnitReservationService {
   @Transactional(propagation = Propagation.MANDATORY)
   public BatchReservation reserveLocked(
       UUID tenantId, UUID workOrderId, UUID batchId, List<UUID> stockUnitIds, String remarks) {
+    // The request's shape first, then the order and the lot under their locks; the units last
+    // (QC-STOP-1 R6).
+    ledger.requireDistinctSelection(stockUnitIds);
     WorkOrder workOrder = requireReservable(tenantId, workOrderId);
     Batch lot = ledger.lockLot(tenantId, batchId);
     batchService.assertGotsCertificationValid(lot);

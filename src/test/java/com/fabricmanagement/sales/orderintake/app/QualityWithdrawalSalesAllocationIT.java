@@ -510,12 +510,24 @@ class QualityWithdrawalSalesAllocationIT extends StockCutITSupport {
                                 List.of(new PieceRef(cutSource, batch, null))))))
         .hasFieldOrPropertyWithValue("errorCode", "STOCK_HELD_BY_ANOTHER_OWNER");
     UUID workOrder = inProgressWorkOrder();
+    // The work order's selection is refused as a whole and names the roll as held (R6).
     assertThatThrownBy(
             () ->
                 in(
                     tenant,
                     () -> unitReservations.reserve(workOrder, batch, List.of(cutSource), null)))
-        .hasFieldOrPropertyWithValue("errorCode", "STOCK_HELD_BY_ANOTHER_OWNER");
+        .hasFieldOrPropertyWithValue("errorCode", "STOCK_UNIT_SELECTION_INVALID")
+        .satisfies(
+            refusal ->
+                assertThat(
+                        ((com.fabricmanagement.common.infrastructure.web.exception.DomainException)
+                                refusal)
+                            .getDetails()
+                            .get("invalidStockUnits"))
+                    .asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.LIST)
+                    .singleElement()
+                    .hasFieldOrPropertyWithValue("stockUnitId", cutSource)
+                    .hasFieldOrPropertyWithValue("reasonCode", "STOCK_HELD_BY_ANOTHER_OWNER"));
     assertThat(
             count(
                 "select count(*) from production.stock_unit_allocation where stock_unit_id = ?",

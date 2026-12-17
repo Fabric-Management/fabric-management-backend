@@ -79,8 +79,9 @@ class StockMovementPrecisionIT extends UnitStockITSupport {
     LotStockUnitChoicesDto offered = materials.reservableUnits(lotId, null, PageRequest.of(0, 20));
     assertThat(offered.content()).extracting(LotStockUnitChoiceDto::id).containsExactly(whole);
     assertThat(offered.totalElements()).isEqualTo(1);
-    assertRefused(
+    assertUnitRefused(
         () -> unitReservations.reserve(order, lotId, List.of(fractional), null),
+        fractional,
         "STOCK_MOVEMENT_PRECISION_UNSUPPORTED");
     assertThat(activeLinks(fractional)).isZero();
     assertThat((BigDecimal) lotCounters(lotId).get("reserved_quantity")).isEqualByComparingTo("0");
@@ -139,8 +140,9 @@ class StockMovementPrecisionIT extends UnitStockITSupport {
     assertThat(materials.reservableUnits(lotId, null, PageRequest.of(0, 20)).content())
         .extracting(LotStockUnitChoiceDto::id)
         .containsExactly(exact);
-    assertRefused(
+    assertUnitRefused(
         () -> unitReservations.reserve(order, lotId, List.of(fine), null),
+        fine,
         "STOCK_MOVEMENT_PRECISION_UNSUPPORTED");
     unitReservations.reserve(order, lotId, List.of(exact), null);
     assertThat((BigDecimal) lotCounters(lotId).get("reserved_quantity")).isEqualByComparingTo("2");
@@ -191,15 +193,19 @@ class StockMovementPrecisionIT extends UnitStockITSupport {
         .isZero();
 
     // The commands refuse what the pickers leave out, each with its reason.
-    assertRefused(
-        () -> unitReservations.reserve(order, lotId, List.of(tooFine), null),
-        "STOCK_MOVEMENT_PRECISION_UNSUPPORTED");
-    assertRefused(
-        () -> unitReservations.reserve(order, lotId, List.of(yards), null),
-        "STOCK_UNIT_MEASURE_UNRESOLVED");
-    assertRefused(
-        () -> unitReservations.reserve(order, lotId, List.of(kilometres), null),
-        "STOCK_UNIT_MEASURE_UNRESOLVED");
+    // One selection, three refused rolls, each with its own reason, in the order submitted (R6).
+    assertThat(
+            refusedSelection(
+                () ->
+                    unitReservations.reserve(
+                        order, lotId, List.of(tooFine, yards, kilometres), null)))
+        .extracting(
+            com.fabricmanagement.production.core.stockunit.dto.InvalidStockUnitDto::stockUnitId,
+            com.fabricmanagement.production.core.stockunit.dto.InvalidStockUnitDto::reasonCode)
+        .containsExactly(
+            org.assertj.core.groups.Tuple.tuple(tooFine, "STOCK_MOVEMENT_PRECISION_UNSUPPORTED"),
+            org.assertj.core.groups.Tuple.tuple(yards, "STOCK_UNIT_MEASURE_UNRESOLVED"),
+            org.assertj.core.groups.Tuple.tuple(kilometres, "STOCK_UNIT_MEASURE_UNRESOLVED"));
     Map<String, Object> before = lotCounters(lotId);
     assertRefused(
         () -> stockUnits.consume(yards, new BigDecimal("30")), "STOCK_UNIT_MEASURE_UNRESOLVED");

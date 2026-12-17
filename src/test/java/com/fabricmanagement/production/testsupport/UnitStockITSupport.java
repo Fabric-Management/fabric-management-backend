@@ -16,12 +16,15 @@ import com.fabricmanagement.platform.user.infra.repository.RoleRepository;
 import com.fabricmanagement.platform.user.infra.repository.UserRepository;
 import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.product.fiber.domain.FiberCatalog;
+import com.fabricmanagement.production.common.exception.StockRefusalException;
 import com.fabricmanagement.production.core.batch.app.BatchService;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
 import com.fabricmanagement.production.core.batch.dto.CreateBatchRequest;
 import com.fabricmanagement.production.core.stockunit.app.StockUnitService;
 import com.fabricmanagement.production.core.stockunit.domain.PackageType;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnitSourceType;
+import com.fabricmanagement.production.core.stockunit.dto.InvalidStockUnitDto;
+import com.fabricmanagement.production.core.stockunit.dto.StockUnitSelectionProblem;
 import com.fabricmanagement.production.core.workorder.app.WorkOrderConsumptionService;
 import com.fabricmanagement.production.core.workorder.app.WorkOrderUnitReservationService;
 import com.fabricmanagement.production.core.workorder.domain.FulfillmentType;
@@ -40,6 +43,7 @@ import com.fabricmanagement.testsupport.AbstractFabricAppIntegrationTest;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -385,5 +389,101 @@ public abstract class UnitStockITSupport extends AbstractFabricAppIntegrationTes
   protected long count(String sql, Object... args) {
     Long value = systemJdbc.queryForObject(sql, Long.class, args);
     return value == null ? 0 : value;
+  }
+
+  // ── Refused selections (QC-STOP-1 R6) ───────────────────────────────────────
+
+  /**
+   * Runs a selection command that must be refused as a whole and returns its refused units in the
+   * order the refusal lists them. Fails unless the refusal is the typed 409 and names each unit
+   * once.
+   */
+  protected static List<InvalidStockUnitDto> refusedSelection(Runnable command) {
+    StockRefusalException refusal = null;
+    try {
+      command.run();
+    } catch (StockRefusalException refused) {
+      refusal = refused;
+    }
+    org.assertj.core.api.Assertions.assertThat(refusal).as("a refused selection").isNotNull();
+    org.assertj.core.api.Assertions.assertThat(refusal.getErrorCode())
+        .isEqualTo(StockUnitSelectionProblem.CODE);
+    org.assertj.core.api.Assertions.assertThat(refusal.getHttpStatus()).isEqualTo(409);
+    @SuppressWarnings("unchecked")
+    List<InvalidStockUnitDto> invalid =
+        (List<InvalidStockUnitDto>)
+            refusal.getDetails().get(StockUnitSelectionProblem.INVALID_STOCK_UNITS);
+    org.assertj.core.api.Assertions.assertThat(invalid).isNotEmpty();
+    org.assertj.core.api.Assertions.assertThat(invalid)
+        .extracting(InvalidStockUnitDto::stockUnitId)
+        .as("one entry per unit")
+        .doesNotHaveDuplicates();
+    return invalid;
+  }
+
+  /** The refused selection names exactly this one unit, with this reason. */
+  protected static void assertUnitRefused(Runnable command, UUID unitId, String reasonCode) {
+    org.assertj.core.api.Assertions.assertThat(refusedSelection(command))
+        .singleElement()
+        .satisfies(
+            entry -> {
+              org.assertj.core.api.Assertions.assertThat(entry.stockUnitId()).isEqualTo(unitId);
+              org.assertj.core.api.Assertions.assertThat(entry.reasonCode()).isEqualTo(reasonCode);
+            });
+  }
+
+  /**
+   * Everything a unit reservation or a replacement could have written for a lot, read through the
+   * system connection: the lot's counters, its units, reservations and links, the units' audit,
+   * inventory movements, replacement records and published events that name the lot. Two equal
+   * snapshots mean nothing persisted changed.
+   */
+  protected Map<String, Object> stockSnapshot(UUID lotId) {
+    Map<String, Object> snapshot = new LinkedHashMap<>();
+    snapshot.put("lot", lotCounters(lotId));
+    snapshot.put(
+        "units",
+        systemJdbc.queryForList(
+            "SELECT id, status, quality_disposition, current_weight, version"
+                + " FROM production.stock_unit WHERE batch_id = ? ORDER BY id",
+            lotId));
+    snapshot.put(
+        "reservations",
+        systemJdbc.queryForList(
+            "SELECT id, reserved_quantity, consumed_quantity, withdrawn_quantity, status"
+                + " FROM production.production_execution_batch_reservation WHERE batch_id = ?"
+                + " ORDER BY id",
+            lotId));
+    snapshot.put(
+        "links",
+        systemJdbc.queryForList(
+            "SELECT id, status, quantity, consumed_quantity FROM production.stock_unit_allocation"
+                + " WHERE batch_id = ? ORDER BY id",
+            lotId));
+    snapshot.put(
+        "audit",
+        count(
+            "SELECT count(*) FROM production.stock_unit_audit_log a"
+                + " JOIN production.stock_unit u ON u.id = a.stock_unit_id WHERE u.batch_id = ?",
+            lotId));
+    snapshot.put(
+        "movements",
+        count(
+            "SELECT count(*) FROM production.production_execution_inventory_transaction"
+                + " WHERE batch_id = ?",
+            lotId));
+    snapshot.put(
+        "replacements",
+        count(
+            "SELECT count(*) FROM production.quality_withdrawal_replacement r"
+                + " JOIN production.quality_withdrawal w ON w.id = r.withdrawal_id"
+                + " WHERE w.batch_id = ?",
+            lotId));
+    snapshot.put(
+        "events",
+        count(
+            "SELECT count(*) FROM public.event_publication WHERE serialized_event LIKE ?",
+            "%" + lotId + "%"));
+    return snapshot;
   }
 }

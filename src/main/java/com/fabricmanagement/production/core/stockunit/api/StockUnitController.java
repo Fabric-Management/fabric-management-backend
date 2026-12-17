@@ -100,7 +100,10 @@ public class StockUnitController {
       description =
           "The direct draw from stock nobody holds. A unit that a work order or a sales order"
               + " holds is refused with STOCK_HELD_BY_ANOTHER_OWNER (409), also when it is"
-              + " partly used; a unit quality has not released is refused.")
+              + " partly used; a unit quality has not released is refused with"
+              + " STOCK_UNIT_NOT_RELEASED (422). A draw for production is recorded against its"
+              + " work order through POST /work-orders/{id}/consume-stock-unit instead"
+              + " (EXE-D-007).")
   public ResponseEntity<ApiResponse<StockUnitDto>> consume(
       @PathVariable UUID id, @Valid @RequestBody ConsumeRequest request) {
     var unit = stockUnitService.consume(id, request.amount());

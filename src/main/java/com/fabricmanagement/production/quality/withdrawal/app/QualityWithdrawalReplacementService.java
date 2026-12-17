@@ -38,6 +38,26 @@ public class QualityWithdrawalReplacementService {
 
   private static final String REMARKS = "Replacement for stock withdrawn by a quality decision";
 
+  /**
+   * Every 409 of the replacement command other than {@code STOCK_UNIT_SELECTION_INVALID}: the
+   * withdrawal, its order and lot, the request key, the work order's status and holds, the lot's
+   * organic certificate, and the write itself (QC-STOP-1 R6, R7). Published as the closed code of
+   * {@code QualityWithdrawalReplacementConflictProblem}; a 409 the command adds must be added here.
+   */
+  public static final List<String> GENERAL_CONFLICT_CODES =
+      List.of(
+          StockRefusals.WITHDRAWAL_NOT_REPLACEABLE,
+          StockRefusals.WITHDRAWAL_ORDER_MISMATCH,
+          StockRefusals.WITHDRAWAL_LOT_MISMATCH,
+          StockRefusals.REQUEST_KEY_REUSED,
+          StockRefusals.WORK_ORDER_NOT_RESERVABLE,
+          StockRefusals.WORK_ORDER_HOLD_ACTIVE,
+          StockRefusals.WORK_ORDER_PRODUCT_CHANGED,
+          StockRefusals.CERTIFICATION_EXPIRED,
+          "OPTIMISTIC_LOCK",
+          "DATA_INTEGRITY",
+          "ILLEGAL_STATE");
+
   private final QualityWithdrawalRepository withdrawals;
   private final QualityWithdrawalReplacementRepository replacements;
   private final QualityWithdrawalQueryService query;
@@ -57,6 +77,12 @@ public class QualityWithdrawalReplacementService {
   @Transactional
   public QualityWithdrawalDto replace(UUID withdrawalId, ReplaceWithdrawnStockRequest request) {
     UUID tenantId = TenantContext.requireTenantId();
+    // QC-STOP-1 R6, in this order: the request's shape and context; an identical retry of a
+    // replacement that succeeded, answered before its units are judged (they are held by that
+    // replacement); the locks; the context and the retry again under them; then every unit at once
+    // inside the reservation, before anything is written. A refused selection rolls back and
+    // records no request key, so the key stays free for the corrected selection.
+    ledger.requireDistinctSelection(request.stockUnitIds());
     QualityWithdrawal withdrawal = require(tenantId, withdrawalId);
     if (!withdrawal.isForWorkOrder()) {
       throw refusals.withdrawalNotReplaceable();

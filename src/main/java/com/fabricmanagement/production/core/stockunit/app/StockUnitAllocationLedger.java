@@ -21,7 +21,7 @@ import com.fabricmanagement.production.core.stockunit.domain.StockUnitAuditLog;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnitStatus;
 import com.fabricmanagement.production.core.stockunit.domain.exception.InsufficientWeightException;
 import com.fabricmanagement.production.core.stockunit.domain.exception.StockUnitHeldException;
-import com.fabricmanagement.production.core.stockunit.domain.exception.StockUnitNotReleasedException;
+import com.fabricmanagement.production.core.stockunit.dto.InvalidStockUnitDto;
 import com.fabricmanagement.production.core.stockunit.infra.repository.StockUnitAllocationRepository;
 import com.fabricmanagement.production.core.stockunit.infra.repository.StockUnitAuditLogRepository;
 import com.fabricmanagement.production.core.stockunit.infra.repository.StockUnitRepository;
@@ -122,19 +122,6 @@ public class StockUnitAllocationLedger {
     return batches
         .findByIdAndTenantIdForUpdate(batchId, tenantId)
         .orElseThrow(() -> new NotFoundException("Batch not found: " + batchId));
-  }
-
-  /** The named units of a locked lot, read again under the lock and in identifier order. */
-  @Transactional(propagation = Propagation.MANDATORY)
-  public List<StockUnit> lockedUnits(UUID tenantId, Batch lot, Collection<UUID> unitIds) {
-    Set<UUID> distinct = new HashSet<>(unitIds);
-    List<StockUnit> found = units.findByTenantIdAndIdInAndIsActiveTrue(tenantId, distinct);
-    if (found.size() != distinct.size()
-        || found.stream().anyMatch(unit -> !lot.getId().equals(unit.getBatchId()))) {
-      throw refusals.notInLot();
-    }
-    found.forEach(entityManager::refresh);
-    return found.stream().sorted(Comparator.comparing(StockUnit::getId)).toList();
   }
 
   /** Reads a unit again once its lot is locked. */
@@ -415,7 +402,28 @@ public class StockUnitAllocationLedger {
 
   // ── Reserve whole units for a work order (B2) ─────────────────────────────
 
-  /** One reservation and its exact links; nothing is applied when any unit is refused. */
+  /**
+   * Refuses a selection that names no unit or names one twice. A request-level refusal: a command
+   * calls it before its locks, and the reservation checks it again.
+   */
+  public void requireDistinctSelection(List<UUID> unitIds) {
+    if (unitIds == null || unitIds.isEmpty()) {
+      throw refusals.selectionEmpty();
+    }
+    if (new HashSet<>(unitIds).size() != unitIds.size()) {
+      throw refusals.duplicateSelection();
+    }
+  }
+
+  /**
+   * One reservation and its exact links; nothing is applied when any unit is refused (QC-STOP-1 B2,
+   * R6).
+   *
+   * <p>The lot's own refusals come first: its operational state and its measure concern every unit
+   * alike and keep their own codes. Then every submitted unit is judged against one view of the
+   * locked lot, and each refused unit is reported once, in request order, before anything changes
+   * ({@link #selectionRefusals}).
+   */
   @Transactional(propagation = Propagation.MANDATORY)
   public WorkOrderReservation reserveForWorkOrder(
       UUID tenantId,
@@ -424,39 +432,22 @@ public class StockUnitAllocationLedger {
       Batch lot,
       List<UUID> unitIds,
       String remarks) {
-    if (unitIds == null || unitIds.isEmpty()) {
-      throw refusals.selectionEmpty();
-    }
-    if (new HashSet<>(unitIds).size() != unitIds.size()) {
-      throw refusals.duplicateSelection();
-    }
-    List<StockUnit> selected = lockedUnits(tenantId, lot, unitIds);
-    // An owned unit is refused as owned, whatever its status shows (a reserved bale is RESERVED,
-    // a drawn one PARTIAL): the same code the pickers' exclusion stands for (QC-STOP-1 F6).
-    if (!activeLinks(tenantId, unitIds).isEmpty()) {
-      throw new StockUnitHeldException();
-    }
-    for (StockUnit unit : selected) {
-      if (unit.getQualityDisposition() != QualityDisposition.RELEASED) {
-        throw new StockUnitNotReleasedException(unit.getBarcode(), unit.getQualityDisposition());
-      }
-      if (!hasReservableStatus(unit)) {
-        throw refusals.notReservable(unit.getBarcode());
-      }
-    }
-    // Holds, provisional leases and every hard owner, under the same gate as sales allocation.
-    ownership.assertAvailable(unitIds, null, null);
-
+    requireDistinctSelection(unitIds);
+    lot.assertOpenForReleasedUnits();
     String canonicalUnit =
         canonicalUnit(lot.getProductType()).orElseThrow(refusals::measureUnresolved);
+    Map<UUID, StockUnit> visible = lockedSelection(tenantId, lot, unitIds);
+    List<InvalidStockUnitDto> invalid = selectionRefusals(tenantId, lot, unitIds, visible);
+    if (!invalid.isEmpty()) {
+      throw refusals.selectionInvalid(invalid);
+    }
+    List<StockUnit> selected =
+        visible.values().stream().sorted(Comparator.comparing(StockUnit::getId)).toList();
+
     Map<UUID, BigDecimal> shares = new LinkedHashMap<>();
     BigDecimal total = BigDecimal.ZERO;
     for (StockUnit unit : selected) {
-      // The picker's own measure rule (R4): supported conversion, exact share, exact lot amount.
-      Optional<String> refusal = reservationMeasureRefusal(lot, unit);
-      if (refusal.isPresent()) {
-        throw measureRefusal(lot, refusal.get());
-      }
+      // Every unit passed the measure rule above; the share is its exact canonical quantity.
       BigDecimal share =
           canonicalQuantity(lot.getProductType(), unit).orElseThrow(refusals::measureUnresolved);
       shares.put(unit.getId(), share);
@@ -519,6 +510,67 @@ public class StockUnitAllocationLedger {
             reservation.getId(),
             WORK_ORDER_REFERENCE));
     return new WorkOrderReservation(reservation, selected, links, lotQuantity);
+  }
+
+  /**
+   * The submitted units that belong to the locked lot, read again under its lock: tenant, lot and
+   * active state in one query, so an identifier of another tenant, of another lot or of an inactive
+   * unit is simply absent. Nothing outside the lot is read again or locked.
+   */
+  private Map<UUID, StockUnit> lockedSelection(UUID tenantId, Batch lot, List<UUID> unitIds) {
+    Map<UUID, StockUnit> visible = new LinkedHashMap<>();
+    units.findByTenantIdAndIdInAndIsActiveTrue(tenantId, new HashSet<>(unitIds)).stream()
+        .filter(unit -> lot.getId().equals(unit.getBatchId()))
+        .sorted(Comparator.comparing(StockUnit::getId))
+        .forEach(
+            unit -> {
+              entityManager.refresh(unit);
+              visible.put(unit.getId(), unit);
+            });
+    return visible;
+  }
+
+  /**
+   * Why each submitted unit cannot be reserved, one reason per refused unit in request order
+   * (QC-STOP-1 R6). The reasons and their precedence are the command's own, the rules the pickers
+   * apply: not in the lot ({@code STOCK_UNIT_NOT_IN_LOT}, the identifier alone, whether it is
+   * missing, inactive, of another lot or of another tenant); an active owner of record ({@code
+   * STOCK_HELD_BY_ANOTHER_OWNER}, also when its status shows it partly used); quality ({@code
+   * STOCK_UNIT_NOT_RELEASED}); status ({@code STOCK_UNIT_NOT_RESERVABLE}); a lease, a soft hold or
+   * any other owner under the common gate ({@code STOCK_HELD_BY_ANOTHER_OWNER}); then the measure
+   * and precision rule. Links, ownership and holds are read once for the whole selection.
+   */
+  private List<InvalidStockUnitDto> selectionRefusals(
+      UUID tenantId, Batch lot, List<UUID> unitIds, Map<UUID, StockUnit> visible) {
+    Map<UUID, StockUnitAllocation> owned = activeLinks(tenantId, visible.keySet());
+    Set<UUID> held = ownership.heldPieces(visible.keySet(), null, null);
+    List<InvalidStockUnitDto> invalid = new ArrayList<>();
+    for (UUID id : unitIds) {
+      StockUnit unit = visible.get(id);
+      if (unit == null) {
+        invalid.add(InvalidStockUnitDto.notInLot(id, StockRefusals.NOT_IN_LOT));
+        continue;
+      }
+      unitRefusal(lot, unit, owned.containsKey(id), held.contains(id))
+          .ifPresent(code -> invalid.add(InvalidStockUnitDto.of(id, unit.getBarcode(), code)));
+    }
+    return invalid;
+  }
+
+  private Optional<String> unitRefusal(Batch lot, StockUnit unit, boolean owned, boolean held) {
+    if (owned) {
+      return Optional.of(StockRefusals.HELD_BY_ANOTHER_OWNER);
+    }
+    if (unit.getQualityDisposition() != QualityDisposition.RELEASED) {
+      return Optional.of(StockRefusals.UNIT_NOT_RELEASED);
+    }
+    if (!hasReservableStatus(unit)) {
+      return Optional.of(StockRefusals.NOT_RESERVABLE);
+    }
+    if (held) {
+      return Optional.of(StockRefusals.HELD_BY_ANOTHER_OWNER);
+    }
+    return reservationMeasureRefusal(lot, unit);
   }
 
   // ── Draw against the exact link (B3) ──────────────────────────────────────

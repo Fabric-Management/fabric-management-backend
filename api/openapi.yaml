@@ -43072,12 +43072,21 @@ paths:
   /api/v1/production/quality-withdrawals/{withdrawalId}/replacements:
     post:
       description: "Reserves whole units of the withdrawal's lot for the withdrawal's\
-        \ work order and records them as its replacement. Refusals: QUALITY_WITHDRAWAL_ORDER_MISMATCH\
-        \ and QUALITY_WITHDRAWAL_LOT_MISMATCH (409) for another order or lot; QUALITY_WITHDRAWAL_NOT_REPLACEABLE\
-        \ (409) when nothing is outstanding or the withdrawal belongs to a sales order;\
-        \ and every refusal of the unit reservation (WORK_ORDER_NOT_RESERVABLE, STOCK_HELD_BY_ANOTHER_OWNER,\
-        \ STOCK_UNIT_NOT_RELEASED, STOCK_UNIT_NOT_RESERVABLE, STOCK_UNIT_NOT_IN_LOT,\
-        \ STOCK_UNIT_DUPLICATE_SELECTION). The same requestKey returns the first result."
+        \ work order and records them as its replacement; all units or none. The request:\
+        \ STOCK_UNIT_SELECTION_EMPTY and STOCK_UNIT_DUPLICATE_SELECTION (422). The\
+        \ context: QUALITY_WITHDRAWAL_ORDER_MISMATCH and QUALITY_WITHDRAWAL_LOT_MISMATCH\
+        \ (409) for another order or lot; QUALITY_WITHDRAWAL_NOT_REPLACEABLE (409)\
+        \ when nothing is outstanding or the withdrawal belongs to a sales order;\
+        \ QUALITY_WITHDRAWAL_REQUEST_KEY_REUSED (409) for a used key with another\
+        \ selection; the work order and lot refusals of the unit reservation (WORK_ORDER_NOT_RESERVABLE,\
+        \ WORK_ORDER_HOLD_ACTIVE, WORK_ORDER_HOLD_PRODUCT_CHANGED, BATCH_CERTIFICATION_EXPIRED:\
+        \ 409; BATCH_NOT_CONSUMABLE, STOCK_UNIT_MEASURE_UNRESOLVED: 422). The same\
+        \ requestKey with the same units returns the first result, even though those\
+        \ units are now held by it. Then every submitted unit is judged under the\
+        \ locks: if any is refused, nothing is reserved or recorded and the answer\
+        \ is 409 STOCK_UNIT_SELECTION_INVALID with invalidStockUnits, as for the work-order\
+        \ reservation (STOCK_UNIT_NOT_IN_LOT without a barcode for any identifier\
+        \ that is not a unit of the lot)."
       operationId: replaceWithdrawnStock
       parameters:
       - in: path
@@ -43093,12 +43102,12 @@ paths:
               $ref: "#/components/schemas/ReplaceWithdrawnStockRequest"
         required: true
       responses:
-        "200":
+        "201":
           content:
             '*/*':
               schema:
                 $ref: "#/components/schemas/ApiResponseQualityWithdrawal"
-          description: OK
+          description: The withdrawal with its replacement recorded
         "400":
           content:
             application/problem+json:
@@ -43128,10 +43137,19 @@ paths:
           description: Not Found
         "409":
           content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: "#/components/schemas/StockUnitSelectionProblem"
+                - $ref: "#/components/schemas/QualityWithdrawalReplacementConflictProblem"
             application/problem+json:
               schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Conflict
+                oneOf:
+                - $ref: "#/components/schemas/StockUnitSelectionProblem"
+                - $ref: "#/components/schemas/QualityWithdrawalReplacementConflictProblem"
+          description: "STOCK_UNIT_SELECTION_INVALID with invalidStockUnits when submitted\
+            \ units are refused; otherwise a refusal of the order, the lot or the\
+            \ write with its own code and no units. Narrow by code."
         "422":
           content:
             application/problem+json:
@@ -46907,7 +46925,10 @@ paths:
     post:
       description: "The direct draw from stock nobody holds. A unit that a work order\
         \ or a sales order holds is refused with STOCK_HELD_BY_ANOTHER_OWNER (409),\
-        \ also when it is partly used; a unit quality has not released is refused."
+        \ also when it is partly used; a unit quality has not released is refused\
+        \ with STOCK_UNIT_NOT_RELEASED (422). A draw for production is recorded against\
+        \ its work order through POST /work-orders/{id}/consume-stock-unit instead\
+        \ (EXE-D-007)."
       operationId: consume
       parameters:
       - in: path
@@ -49157,9 +49178,11 @@ paths:
         \ one is refused with STOCK_UNIT_RESERVATION_MISMATCH (409). A unit another\
         \ work order or a sales order holds is refused with STOCK_HELD_BY_ANOTHER_OWNER\
         \ (409); a reserved unit with no owner on record with STOCK_UNIT_OWNERSHIP_UNRESOLVED\
-        \ (409). A unit that quality has not released is refused. A reserved fabric\
-        \ roll is drawn as its whole remaining length: STOCK_UNIT_DRAW_MEASURE_UNSUPPORTED\
-        \ (422)."
+        \ (409). A unit that quality has not released is refused with STOCK_UNIT_NOT_RELEASED\
+        \ (422). Without reservationId a unit nobody holds is drawn for this order\
+        \ and recorded against it; a refused draw never falls back to another reservation\
+        \ or to a draw outside the order (EXE-D-007). A reserved fabric roll is drawn\
+        \ as its whole remaining length: STOCK_UNIT_DRAW_MEASURE_UNSUPPORTED (422)."
       operationId: consumeStockUnitForWorkOrder
       parameters:
       - in: path
@@ -50200,15 +50223,19 @@ paths:
       - Work Order
     post:
       description: "Creates one reservation with one exact link per unit; all units\
-        \ or none. Refusals: WORK_ORDER_NOT_RESERVABLE (409) unless the order is sent\
-        \ or in progress and not held; STOCK_UNIT_SELECTION_EMPTY, STOCK_UNIT_DUPLICATE_SELECTION\
-        \ and STOCK_UNIT_NOT_IN_LOT (422); STOCK_UNIT_NOT_RELEASED (409) for a unit\
-        \ quality has not released; STOCK_UNIT_NOT_RESERVABLE (409) for a unit that\
-        \ is not available stock; STOCK_HELD_BY_ANOTHER_OWNER (409) when another work\
-        \ order or a sales order holds a unit, also when it was taken after the picker\
-        \ was loaded; BATCH_NOT_CONSUMABLE (422) for a lot whose status forbids it;\
-        \ BATCH_CERTIFICATION_EXPIRED (409); WORK_ORDER_HOLD_ACTIVE and WORK_ORDER_HOLD_PRODUCT_CHANGED\
-        \ (409); STOCK_UNIT_MEASURE_UNRESOLVED (422)."
+        \ or none. The request: STOCK_UNIT_SELECTION_EMPTY and STOCK_UNIT_DUPLICATE_SELECTION\
+        \ (422). The order and the lot: WORK_ORDER_NOT_RESERVABLE unless the order\
+        \ is sent or in progress, WORK_ORDER_HOLD_ACTIVE, WORK_ORDER_HOLD_PRODUCT_CHANGED\
+        \ and BATCH_CERTIFICATION_EXPIRED (409); BATCH_NOT_CONSUMABLE and STOCK_UNIT_MEASURE_UNRESOLVED\
+        \ (422) for a lot whose status or measure forbids it. Then every submitted\
+        \ unit is judged under the locks: if any is refused, nothing is reserved and\
+        \ the answer is 409 STOCK_UNIT_SELECTION_INVALID with invalidStockUnits, each\
+        \ refused unit once in the order submitted with its reasonCode (STOCK_HELD_BY_ANOTHER_OWNER,\
+        \ also for a unit taken after the picker was loaded; STOCK_UNIT_NOT_RELEASED;\
+        \ STOCK_UNIT_NOT_RESERVABLE; STOCK_UNIT_MEASURE_UNRESOLVED; STOCK_MOVEMENT_PRECISION_UNSUPPORTED).\
+        \ An identifier that is not a unit of this lot, whether missing, inactive,\
+        \ of another lot or of another tenant, is answered only as STOCK_UNIT_NOT_IN_LOT\
+        \ without a barcode."
       operationId: reserveStockUnitsForWorkOrder
       parameters:
       - in: path
@@ -50224,12 +50251,12 @@ paths:
               $ref: "#/components/schemas/ReserveWorkOrderStockUnitsRequest"
         required: true
       responses:
-        "200":
+        "201":
           content:
             '*/*':
               schema:
                 $ref: "#/components/schemas/ApiResponseWorkOrderStockReservation"
-          description: OK
+          description: The reservation with its exact units
         "400":
           content:
             application/problem+json:
@@ -50259,10 +50286,19 @@ paths:
           description: Not Found
         "409":
           content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: "#/components/schemas/StockUnitSelectionProblem"
+                - $ref: "#/components/schemas/WorkOrderStockReservationConflictProblem"
             application/problem+json:
               schema:
-                $ref: "#/components/schemas/ApiProblemDetail"
-          description: Conflict
+                oneOf:
+                - $ref: "#/components/schemas/StockUnitSelectionProblem"
+                - $ref: "#/components/schemas/WorkOrderStockReservationConflictProblem"
+          description: "STOCK_UNIT_SELECTION_INVALID with invalidStockUnits when submitted\
+            \ units are refused; otherwise a refusal of the order, the lot or the\
+            \ write with its own code and no units. Narrow by code."
         "422":
           content:
             application/problem+json:
@@ -90601,6 +90637,26 @@ components:
       - SPECIFICATION
       - CUSTOMER_REPLY
       - OTHER
+    InvalidStockUnit:
+      type: object
+      description: "A submitted stock unit that cannot be used, with its stable reason\
+        \ code"
+      properties:
+        barcode:
+          type: string
+          description: Barcode of a unit of the authorised lot; absent for STOCK_UNIT_NOT_IN_LOT
+        reasonCode:
+          type: string
+          description: "Stable reason, for example STOCK_HELD_BY_ANOTHER_OWNER, STOCK_UNIT_NOT_RELEASED,\
+            \ STOCK_UNIT_NOT_RESERVABLE, STOCK_UNIT_NOT_IN_LOT, STOCK_UNIT_MEASURE_UNRESOLVED\
+            \ or STOCK_MOVEMENT_PRECISION_UNSUPPORTED"
+        stockUnitId:
+          type: string
+          format: uuid
+          description: The identifier exactly as submitted
+      required:
+      - reasonCode
+      - stockUnitId
     InventoryBalanceDto:
       type: object
       properties:
@@ -99495,6 +99551,65 @@ components:
       - replacedBy
       - reservationId
       - unit
+    QualityWithdrawalReplacementConflictProblem:
+      type: object
+      description: "A refusal of the withdrawal, the work order, the lot, the request\
+        \ key or the write; no unit is named"
+      properties:
+        args:
+          type: array
+          description: Dynamic arguments for parameterized frontend messages
+          items: {}
+        code:
+          type: string
+          description: Stable code of the refusal
+          enum:
+          - QUALITY_WITHDRAWAL_NOT_REPLACEABLE
+          - QUALITY_WITHDRAWAL_ORDER_MISMATCH
+          - QUALITY_WITHDRAWAL_LOT_MISMATCH
+          - QUALITY_WITHDRAWAL_REQUEST_KEY_REUSED
+          - WORK_ORDER_NOT_RESERVABLE
+          - WORK_ORDER_HOLD_ACTIVE
+          - WORK_ORDER_HOLD_PRODUCT_CHANGED
+          - BATCH_CERTIFICATION_EXPIRED
+          - OPTIMISTIC_LOCK
+          - DATA_INTEGRITY
+          - ILLEGAL_STATE
+        detail:
+          type:
+          - string
+          - "null"
+        errors:
+          type: object
+          additionalProperties:
+            type: string
+          description: "Validation field errors, if applicable"
+        instance:
+          type:
+          - string
+          - "null"
+          format: uri
+        properties:
+          type:
+          - object
+          - "null"
+          additionalProperties: {}
+        status:
+          type: integer
+          format: int32
+        title:
+          type:
+          - string
+          - "null"
+        traceId:
+          type: string
+          description: Reference of this failure that also appears in the server log.
+            Present on server errors.
+        type:
+          type: string
+          format: uri
+      required:
+      - code
     QualityWithdrawnUnit:
       type: object
       description: A stock unit a quality decision withdrew
@@ -106849,6 +106964,63 @@ components:
       required:
       - reason
       - targetLocationId
+    StockUnitSelectionProblem:
+      type: object
+      description: "STOCK_UNIT_SELECTION_INVALID: the whole selection was refused\
+        \ and nothing changed. invalidStockUnits lists every refused unit, in the\
+        \ order submitted"
+      properties:
+        args:
+          type: array
+          description: Dynamic arguments for parameterized frontend messages
+          items: {}
+        code:
+          type: string
+          description: Always STOCK_UNIT_SELECTION_INVALID
+          enum:
+          - STOCK_UNIT_SELECTION_INVALID
+        detail:
+          type:
+          - string
+          - "null"
+        errors:
+          type: object
+          additionalProperties:
+            type: string
+          description: "Validation field errors, if applicable"
+        instance:
+          type:
+          - string
+          - "null"
+          format: uri
+        invalidStockUnits:
+          type: array
+          description: "Every refused unit, in the order submitted"
+          items:
+            $ref: "#/components/schemas/InvalidStockUnit"
+          minItems: 1
+        properties:
+          type:
+          - object
+          - "null"
+          additionalProperties: {}
+        status:
+          type: integer
+          format: int32
+        title:
+          type:
+          - string
+          - "null"
+        traceId:
+          type: string
+          description: Reference of this failure that also appears in the server log.
+            Present on server errors.
+        type:
+          type: string
+          format: uri
+      required:
+      - code
+      - invalidStockUnits
     SubValueInteger:
       type: object
       additionalProperties: false
@@ -110975,6 +111147,61 @@ components:
       - units
       - withdrawnQuantity
       - workOrderId
+    WorkOrderStockReservationConflictProblem:
+      type: object
+      description: "A refusal of the work order, the lot or the write; no unit is\
+        \ named"
+      properties:
+        args:
+          type: array
+          description: Dynamic arguments for parameterized frontend messages
+          items: {}
+        code:
+          type: string
+          description: Stable code of the refusal
+          enum:
+          - WORK_ORDER_NOT_RESERVABLE
+          - WORK_ORDER_HOLD_ACTIVE
+          - WORK_ORDER_HOLD_PRODUCT_CHANGED
+          - BATCH_CERTIFICATION_EXPIRED
+          - OPTIMISTIC_LOCK
+          - DATA_INTEGRITY
+          - ILLEGAL_STATE
+        detail:
+          type:
+          - string
+          - "null"
+        errors:
+          type: object
+          additionalProperties:
+            type: string
+          description: "Validation field errors, if applicable"
+        instance:
+          type:
+          - string
+          - "null"
+          format: uri
+        properties:
+          type:
+          - object
+          - "null"
+          additionalProperties: {}
+        status:
+          type: integer
+          format: int32
+        title:
+          type:
+          - string
+          - "null"
+        traceId:
+          type: string
+          description: Reference of this failure that also appears in the server log.
+            Present on server errors.
+        type:
+          type: string
+          format: uri
+      required:
+      - code
     WorkingCapitalResponse:
       type: object
       description: Working capital view (DSO + DPO + operating cash gap). DIO and

@@ -2,11 +2,13 @@ package com.fabricmanagement.production.quality.withdrawal.api.controller;
 
 import com.fabricmanagement.common.infrastructure.web.ApiResponse;
 import com.fabricmanagement.common.infrastructure.web.PagedResponse;
+import com.fabricmanagement.production.core.stockunit.dto.StockUnitSelectionProblem;
 import com.fabricmanagement.production.quality.withdrawal.app.QualityWithdrawalQueryService;
 import com.fabricmanagement.production.quality.withdrawal.app.QualityWithdrawalReplacementService;
 import com.fabricmanagement.production.quality.withdrawal.domain.QualityWithdrawalRoutingStatus;
 import com.fabricmanagement.production.quality.withdrawal.dto.QualityWithdrawalDtos.QualityWithdrawalDto;
 import com.fabricmanagement.production.quality.withdrawal.dto.QualityWithdrawalDtos.ReplaceWithdrawnStockRequest;
+import com.fabricmanagement.production.quality.withdrawal.dto.QualityWithdrawalReplacementConflictProblem;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -99,13 +101,37 @@ public class QualityWithdrawalController {
       summary = "Reserve replacement units from the source lot",
       description =
           "Reserves whole units of the withdrawal's lot for the withdrawal's work order and"
-              + " records them as its replacement. Refusals: QUALITY_WITHDRAWAL_ORDER_MISMATCH and"
-              + " QUALITY_WITHDRAWAL_LOT_MISMATCH (409) for another order or lot;"
-              + " QUALITY_WITHDRAWAL_NOT_REPLACEABLE (409) when nothing is outstanding or the"
-              + " withdrawal belongs to a sales order; and every refusal of the unit reservation"
-              + " (WORK_ORDER_NOT_RESERVABLE, STOCK_HELD_BY_ANOTHER_OWNER,"
-              + " STOCK_UNIT_NOT_RELEASED, STOCK_UNIT_NOT_RESERVABLE, STOCK_UNIT_NOT_IN_LOT,"
-              + " STOCK_UNIT_DUPLICATE_SELECTION). The same requestKey returns the first result.")
+              + " records them as its replacement; all units or none. The request:"
+              + " STOCK_UNIT_SELECTION_EMPTY and STOCK_UNIT_DUPLICATE_SELECTION (422). The context:"
+              + " QUALITY_WITHDRAWAL_ORDER_MISMATCH and QUALITY_WITHDRAWAL_LOT_MISMATCH (409) for"
+              + " another order or lot; QUALITY_WITHDRAWAL_NOT_REPLACEABLE (409) when nothing is"
+              + " outstanding or the withdrawal belongs to a sales order;"
+              + " QUALITY_WITHDRAWAL_REQUEST_KEY_REUSED (409) for a used key with another"
+              + " selection; the work order and lot refusals of the unit reservation"
+              + " (WORK_ORDER_NOT_RESERVABLE, WORK_ORDER_HOLD_ACTIVE,"
+              + " WORK_ORDER_HOLD_PRODUCT_CHANGED, BATCH_CERTIFICATION_EXPIRED: 409;"
+              + " BATCH_NOT_CONSUMABLE, STOCK_UNIT_MEASURE_UNRESOLVED: 422). The same requestKey"
+              + " with the same units returns the first result, even though those units are now"
+              + " held by it. Then every submitted unit is judged under the locks: if any is"
+              + " refused, nothing is reserved or recorded and the answer is 409"
+              + " STOCK_UNIT_SELECTION_INVALID with invalidStockUnits, as for the work-order"
+              + " reservation (STOCK_UNIT_NOT_IN_LOT without a barcode for any identifier that is"
+              + " not a unit of the lot).")
+  @io.swagger.v3.oas.annotations.responses.ApiResponse(
+      responseCode = "201",
+      description = "The withdrawal with its replacement recorded")
+  @io.swagger.v3.oas.annotations.responses.ApiResponse(
+      responseCode = "409",
+      description = StockUnitSelectionProblem.CONFLICT_RESPONSE,
+      content =
+          @io.swagger.v3.oas.annotations.media.Content(
+              mediaType = org.springframework.http.MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+              schema =
+                  @io.swagger.v3.oas.annotations.media.Schema(
+                      oneOf = {
+                        StockUnitSelectionProblem.class,
+                        QualityWithdrawalReplacementConflictProblem.class
+                      })))
   public ResponseEntity<ApiResponse<QualityWithdrawalDto>> replace(
       @PathVariable UUID withdrawalId, @Valid @RequestBody ReplaceWithdrawnStockRequest request) {
     return ResponseEntity.status(HttpStatus.CREATED)

@@ -178,21 +178,40 @@ class StockAvailabilityQueryIT extends AbstractIntegrationTest {
     assertThat(decisionUnitRepository.countByTenantIdAndDecisionId(tenantId, decision.getId()))
         .isEqualTo(1);
 
-    // QC-STOP-1: a unit is reserved for a named owner only; the ownerless reserve is refused and
-    // leaves the released unit free to be drawn.
+    // QC-STOP-1: a unit is reserved for a named owner only; the ownerless reserve is refused. A
+    // roll of a lot counted by length is drawn only whole (F1, TD-91), so a part of its weight is
+    // refused too, and the released roll stays as it was.
     org.assertj.core.api.Assertions.assertThatThrownBy(
             () -> stockUnitService.reserve(received.getId()))
         .isInstanceOf(com.fabricmanagement.production.common.exception.StockRefusalException.class)
         .extracting("errorCode")
         .isEqualTo("STOCK_UNIT_RESERVATION_OWNER_REQUIRED");
-    stockUnitService.consume(received.getId(), BigDecimal.ONE);
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () -> stockUnitService.consume(received.getId(), BigDecimal.ONE))
+        .isInstanceOf(com.fabricmanagement.production.common.exception.StockRefusalException.class)
+        .extracting("errorCode")
+        .isEqualTo("STOCK_UNIT_DRAW_MEASURE_UNSUPPORTED");
     entityManager.flush();
     entityManager.clear();
+    assertThat(stockUnitRepository.findById(received.getId()).orElseThrow().getCurrentWeight())
+        .isEqualByComparingTo("10");
 
     var visible =
         service.lots(null, null, product.getId(), null, null, null, PageRequest.of(0, 20));
     assertThat(visible).hasSize(1);
     assertThat(visible.getContent().getFirst().lotNo()).isEqualTo("LOT-RECEIPT-QC");
+    assertThat(visible.getContent().getFirst().physical().metres()).isEqualByComparingTo("100");
+
+    // The released roll is consumable through the supported movement: its whole remainder, which
+    // debits the lot by the roll's recorded 100 m, never by its 10 kg.
+    stockUnitService.consume(received.getId(), new BigDecimal("10"));
+    entityManager.flush();
+    entityManager.clear();
+    StockUnit drawn = stockUnitRepository.findById(received.getId()).orElseThrow();
+    assertThat(drawn.getCurrentWeight()).isEqualByComparingTo("0");
+    assertThat(drawn.getStatus()).isEqualTo(StockUnitStatus.DEPLETED);
+    assertThat(batchRepository.findById(pending.getId()).orElseThrow().getConsumedQuantity())
+        .isEqualByComparingTo("100");
   }
 
   @Test
@@ -318,7 +337,13 @@ class StockAvailabilityQueryIT extends AbstractIntegrationTest {
     assertThat(firstAvailability).hasSize(1);
     assertThat(firstAvailability.getContent().getFirst().physical().pieceCount()).isEqualTo(1);
 
-    stockUnitService.consume(first.getId(), BigDecimal.ONE);
+    // A released roll of a length lot is drawn whole, and the lot is debited its length (F1).
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () -> stockUnitService.consume(first.getId(), BigDecimal.ONE))
+        .isInstanceOf(com.fabricmanagement.production.common.exception.StockRefusalException.class)
+        .extracting("errorCode")
+        .isEqualTo("STOCK_UNIT_DRAW_MEASURE_UNSUPPORTED");
+    stockUnitService.consume(first.getId(), new BigDecimal("10"));
     entityManager.flush();
     entityManager.clear();
 
@@ -336,11 +361,14 @@ class StockAvailabilityQueryIT extends AbstractIntegrationTest {
     entityManager.clear();
 
     Batch operational = batchRepository.findById(pending.getId()).orElseThrow();
-    assertThat(operational.getConsumedQuantity()).isEqualByComparingTo("1");
+    // 100 m, the drawn roll's length, not its 10 kg.
+    assertThat(operational.getConsumedQuantity()).isEqualByComparingTo("100");
     assertThat(operational.getStatus()).isEqualTo(BatchStatus.QUARANTINE);
+    // The drawn roll is used up; the roll released later is the one the lot offers.
     var allReleased =
         service.lots(null, null, product.getId(), null, null, null, PageRequest.of(0, 20));
-    assertThat(allReleased.getContent().getFirst().physical().pieceCount()).isEqualTo(2);
+    assertThat(allReleased.getContent().getFirst().physical().pieceCount()).isEqualTo(1);
+    assertThat(allReleased.getContent().getFirst().physical().metres()).isEqualByComparingTo("100");
   }
 
   private Product product(ProductType type, String unit, UUID ownerTenantId) {

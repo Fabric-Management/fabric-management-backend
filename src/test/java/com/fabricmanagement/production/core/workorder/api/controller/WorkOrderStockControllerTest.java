@@ -13,11 +13,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fabricmanagement.common.infrastructure.security.SpELPermissionEvaluator;
+import com.fabricmanagement.common.infrastructure.web.LocalizationService;
 import com.fabricmanagement.common.infrastructure.web.PagedResponse;
 import com.fabricmanagement.common.infrastructure.web.exception.NotFoundException;
 import com.fabricmanagement.production.core.batch.domain.ReservationStatus;
+import com.fabricmanagement.production.core.stockunit.app.StockRefusals;
 import com.fabricmanagement.production.core.stockunit.domain.PackageType;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnitStatus;
+import com.fabricmanagement.production.core.stockunit.dto.InvalidStockUnitDto;
 import com.fabricmanagement.production.core.workorder.app.ProductionLotService;
 import com.fabricmanagement.production.core.workorder.app.ProductionRecordService;
 import com.fabricmanagement.production.core.workorder.app.WorkOrderConsumptionService;
@@ -27,6 +30,7 @@ import com.fabricmanagement.production.core.workorder.app.WorkOrderPlannedCostTr
 import com.fabricmanagement.production.core.workorder.app.WorkOrderService;
 import com.fabricmanagement.production.core.workorder.app.WorkOrderUnitReservationService;
 import com.fabricmanagement.production.core.workorder.domain.WorkOrderStatus;
+import com.fabricmanagement.production.core.workorder.dto.WorkOrderConsumptionResponse;
 import com.fabricmanagement.production.core.workorder.dto.WorkOrderMaterialDtos.ReservedStockUnitDto;
 import com.fabricmanagement.production.core.workorder.dto.WorkOrderMaterialDtos.StockCapabilityDto;
 import com.fabricmanagement.production.core.workorder.dto.WorkOrderMaterialDtos.WorkOrderReservationCandidateDto;
@@ -267,6 +271,145 @@ class WorkOrderStockControllerTest {
         .andExpect(jsonPath("$.data[0].units[0].consumption.allowed").value(false))
         .andExpect(
             jsonPath("$.data[0].units[0].consumption.reasonCode").value("BATCH_NOT_CONSUMABLE"));
+  }
+
+  @Test
+  @WithMockUser
+  void aRefusedSelectionIsTheTypedConflictWithEveryRefusedUnitInRequestOrder() throws Exception {
+    grant("write", true);
+    UUID order = UUID.randomUUID();
+    UUID lot = UUID.randomUUID();
+    UUID held = UUID.randomUUID();
+    UUID unreleased = UUID.randomUUID();
+    UUID outside = UUID.randomUUID();
+    var localization = org.mockito.Mockito.mock(LocalizationService.class);
+    when(localization.getMessage(any(String.class), any(Object[].class)))
+        .thenReturn("3 selected stock units cannot be used.");
+    RuntimeException refusal =
+        new StockRefusals(localization)
+            .selectionInvalid(
+                List.of(
+                    InvalidStockUnitDto.of(held, "AB-LOT-1-B2", "STOCK_HELD_BY_ANOTHER_OWNER"),
+                    InvalidStockUnitDto.notInLot(outside, "STOCK_UNIT_NOT_IN_LOT"),
+                    InvalidStockUnitDto.of(unreleased, "AB-LOT-1-B3", "STOCK_UNIT_NOT_RELEASED")));
+    when(unitReservations.reserve(eq(order), eq(lot), any(), isNull())).thenThrow(refusal);
+
+    mockMvc
+        .perform(
+            post(BASE + "/{id}/stock-unit-reservations", order)
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"batchId\":\""
+                        + lot
+                        + "\",\"stockUnitIds\":[\""
+                        + held
+                        + "\",\""
+                        + outside
+                        + "\",\""
+                        + unreleased
+                        + "\"]}"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.status").value(409))
+        .andExpect(jsonPath("$.code").value("STOCK_UNIT_SELECTION_INVALID"))
+        .andExpect(jsonPath("$.detail").value("3 selected stock units cannot be used."))
+        .andExpect(jsonPath("$.invalidStockUnits.length()").value(3))
+        .andExpect(jsonPath("$.invalidStockUnits[0].stockUnitId").value(held.toString()))
+        .andExpect(
+            jsonPath("$.invalidStockUnits[0].reasonCode").value("STOCK_HELD_BY_ANOTHER_OWNER"))
+        .andExpect(jsonPath("$.invalidStockUnits[0].barcode").value("AB-LOT-1-B2"))
+        .andExpect(jsonPath("$.invalidStockUnits[1].stockUnitId").value(outside.toString()))
+        .andExpect(jsonPath("$.invalidStockUnits[1].reasonCode").value("STOCK_UNIT_NOT_IN_LOT"))
+        .andExpect(jsonPath("$.invalidStockUnits[1].barcode").doesNotExist())
+        .andExpect(jsonPath("$.invalidStockUnits[2].reasonCode").value("STOCK_UNIT_NOT_RELEASED"));
+  }
+
+  @Test
+  @WithMockUser
+  void aDrawAnswersWithTheDebitedReservationAndTheUnitsAuthoritativeRemainder() throws Exception {
+    grant("write", true);
+    UUID order = UUID.randomUUID();
+    UUID unit = UUID.randomUUID();
+    UUID reservation = UUID.randomUUID();
+    when(workOrderConsumptionService.consumeFromStockUnit(
+            eq(order), eq(unit), any(BigDecimal.class), isNull()))
+        .thenReturn(
+            new WorkOrderConsumptionResponse(
+                UUID.randomUUID(),
+                order,
+                unit,
+                "AB-LOT-1-B1",
+                UUID.randomUUID(),
+                "AB-LOT-1",
+                com.fabricmanagement.product.core.domain.ProductType.FIBER,
+                new BigDecimal("50"),
+                "KG",
+                null,
+                Instant.now(),
+                UUID.randomUUID(),
+                reservation,
+                new BigDecimal("200"),
+                "KG"));
+
+    mockMvc
+        .perform(
+            post(BASE + "/{id}/consume-stock-unit", order)
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"stockUnitId\":\"" + unit + "\",\"amount\":50}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.workOrderId").value(order.toString()))
+        .andExpect(jsonPath("$.data.reservationId").value(reservation.toString()))
+        .andExpect(jsonPath("$.data.remainingQuantity").value(200))
+        .andExpect(jsonPath("$.data.remainingUnit").value("KG"));
+  }
+
+  @Test
+  @WithMockUser
+  void anUnreleasedUnitIsAStandalone422AndAStaleReservationA409() throws Exception {
+    grant("write", true);
+    UUID order = UUID.randomUUID();
+    UUID unit = UUID.randomUUID();
+    UUID stale = UUID.randomUUID();
+    when(workOrderConsumptionService.consumeFromStockUnit(
+            eq(order), eq(unit), any(BigDecimal.class), isNull()))
+        .thenThrow(
+            new com.fabricmanagement.production.core.stockunit.domain.exception
+                .StockUnitNotReleasedException(
+                "AB-LOT-1-B1",
+                com.fabricmanagement.production.core.stockunit.domain.QualityDisposition
+                    .QUARANTINED));
+    var localization = org.mockito.Mockito.mock(LocalizationService.class);
+    when(localization.getMessage(any(String.class), any(Object[].class)))
+        .thenReturn("The selected reservation no longer holds this stock unit.");
+    RuntimeException mismatch = new StockRefusals(localization).reservationMismatch();
+    when(workOrderConsumptionService.consumeFromStockUnit(
+            eq(order), eq(unit), any(BigDecimal.class), eq(stale)))
+        .thenThrow(mismatch);
+
+    mockMvc
+        .perform(
+            post(BASE + "/{id}/consume-stock-unit", order)
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"stockUnitId\":\"" + unit + "\",\"amount\":10}"))
+        .andExpect(status().isUnprocessableEntity())
+        .andExpect(jsonPath("$.status").value(422))
+        .andExpect(jsonPath("$.code").value("STOCK_UNIT_NOT_RELEASED"))
+        .andExpect(jsonPath("$.invalidStockUnits").doesNotExist());
+    mockMvc
+        .perform(
+            post(BASE + "/{id}/consume-stock-unit", order)
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"stockUnitId\":\""
+                        + unit
+                        + "\",\"amount\":10,\"reservationId\":\""
+                        + stale
+                        + "\"}"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("STOCK_UNIT_RESERVATION_MISMATCH"));
   }
 
   private static WorkOrderStockReservationDto reservation(UUID order, UUID lot) {

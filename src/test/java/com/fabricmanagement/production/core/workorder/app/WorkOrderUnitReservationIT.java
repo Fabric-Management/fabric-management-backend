@@ -6,7 +6,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
 import com.fabricmanagement.production.common.exception.StockRefusalException;
 import com.fabricmanagement.production.core.stockunit.domain.exception.StockUnitHeldException;
-import com.fabricmanagement.production.core.stockunit.domain.exception.StockUnitNotReleasedException;
 import com.fabricmanagement.production.core.workorder.domain.WorkOrderHold;
 import com.fabricmanagement.production.core.workorder.domain.WorkOrderStatus;
 import com.fabricmanagement.production.core.workorder.domain.exception.WorkOrderHoldException;
@@ -88,8 +87,11 @@ class WorkOrderUnitReservationIT extends UnitStockITSupport {
     decide(lot.id(), QualityDecisionOutcome.NONCONFORMING, UUID.randomUUID(), lot.bale(1));
     UUID order = workOrder(WorkOrderStatus.IN_PROGRESS);
 
-    assertThatThrownBy(() -> unitReservations.reserve(order, lot.id(), lot.bales(), null))
-        .isInstanceOf(StockUnitNotReleasedException.class);
+    // The whole selection is refused and names only the nonconforming bale (R6).
+    assertUnitRefused(
+        () -> unitReservations.reserve(order, lot.id(), lot.bales(), null),
+        lot.bale(1),
+        "STOCK_UNIT_NOT_RELEASED");
 
     assertThat(unit(lot.bale(0)).get("status")).isEqualTo("AVAILABLE");
     assertThat(links(lot.bale(0))).isEmpty();
@@ -121,9 +123,19 @@ class WorkOrderUnitReservationIT extends UnitStockITSupport {
     assertRefused(
         () -> unitReservations.reserve(order, lot.id(), List.of(lot.bale(0), lot.bale(0)), null),
         "STOCK_UNIT_DUPLICATE_SELECTION");
-    assertRefused(
-        () -> unitReservations.reserve(order, lot.id(), List.of(lot.bale(0), other.bale(0)), null),
-        "STOCK_UNIT_NOT_IN_LOT");
+    // A unit of another lot is a refused unit of this selection, named without its barcode (R6).
+    assertThat(
+            refusedSelection(
+                () ->
+                    unitReservations.reserve(
+                        order, lot.id(), List.of(lot.bale(0), other.bale(0)), null)))
+        .singleElement()
+        .satisfies(
+            entry -> {
+              assertThat(entry.stockUnitId()).isEqualTo(other.bale(0));
+              assertThat(entry.reasonCode()).isEqualTo("STOCK_UNIT_NOT_IN_LOT");
+              assertThat(entry.barcode()).isNull();
+            });
     assertThat(activeLinks(lot.bale(0))).isZero();
     assertThat(unit(lot.bale(0)).get("status")).isEqualTo("AVAILABLE");
   }
@@ -264,8 +276,10 @@ class WorkOrderUnitReservationIT extends UnitStockITSupport {
     assertThat(unit(bale).get("status")).isEqualTo("RESERVED");
 
     // Already owned: neither a second reservation nor a direct draw can take it.
-    assertThatThrownBy(() -> unitReservations.reserve(otherOrder, lot.id(), List.of(bale), null))
-        .isInstanceOf(RuntimeException.class);
+    assertUnitRefused(
+        () -> unitReservations.reserve(otherOrder, lot.id(), List.of(bale), null),
+        bale,
+        "STOCK_HELD_BY_ANOTHER_OWNER");
     assertThatThrownBy(() -> stockUnits.consume(bale, BigDecimal.ONE))
         .isInstanceOf(StockUnitHeldException.class);
     assertThat(activeLinks(bale)).isEqualTo(1);
@@ -280,8 +294,10 @@ class WorkOrderUnitReservationIT extends UnitStockITSupport {
 
     // A quarantined bale is refused.
     decide(lot.id(), QualityDecisionOutcome.QUARANTINED, UUID.randomUUID(), lot.bale(1));
-    assertThatThrownBy(() -> unitReservations.reserve(order, lot.id(), List.of(lot.bale(1)), null))
-        .isInstanceOf(StockUnitNotReleasedException.class);
+    assertUnitRefused(
+        () -> unitReservations.reserve(order, lot.id(), List.of(lot.bale(1)), null),
+        lot.bale(1),
+        "STOCK_UNIT_NOT_RELEASED");
   }
 
   // ── A14 ───────────────────────────────────────────────────────────────────

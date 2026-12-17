@@ -119,6 +119,56 @@ class QualityWithdrawalControllerSecurityTest {
         .andExpect(status().is4xxClientError());
   }
 
+  @Test
+  @WithMockUser
+  void aRefusedReplacementSelectionIsTheTypedConflictWithEveryRefusedUnit() throws Exception {
+    grant("products", "write", true);
+    UUID held = UUID.randomUUID();
+    UUID outside = UUID.randomUUID();
+    var localization =
+        org.mockito.Mockito.mock(
+            com.fabricmanagement.common.infrastructure.web.LocalizationService.class);
+    when(localization.getMessage(any(String.class), any(Object[].class)))
+        .thenReturn("2 selected stock units cannot be used.");
+    var refusals =
+        new com.fabricmanagement.production.core.stockunit.app.StockRefusals(localization);
+    RuntimeException refusal =
+        refusals.selectionInvalid(
+            List.of(
+                com.fabricmanagement.production.core.stockunit.dto.InvalidStockUnitDto.of(
+                    held, "AB-LOT-1-B3", "STOCK_HELD_BY_ANOTHER_OWNER"),
+                com.fabricmanagement.production.core.stockunit.dto.InvalidStockUnitDto.notInLot(
+                    outside, "STOCK_UNIT_NOT_IN_LOT")));
+    when(replacementService.replace(any(UUID.class), any())).thenThrow(refusal);
+
+    mockMvc
+        .perform(
+            post(BASE + "/{id}/replacements", UUID.randomUUID())
+                .with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(replacementBody()))
+        .andExpect(status().isConflict())
+        .andExpect(
+            org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code")
+                .value("STOCK_UNIT_SELECTION_INVALID"))
+        .andExpect(
+            org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                    "$.invalidStockUnits[0].stockUnitId")
+                .value(held.toString()))
+        .andExpect(
+            org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                    "$.invalidStockUnits[0].barcode")
+                .value("AB-LOT-1-B3"))
+        .andExpect(
+            org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                    "$.invalidStockUnits[1].reasonCode")
+                .value("STOCK_UNIT_NOT_IN_LOT"))
+        .andExpect(
+            org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                    "$.invalidStockUnits[1].barcode")
+                .doesNotExist());
+  }
+
   private void grant(String resource, String action, boolean allowed) {
     when(authEvaluator.can(any(Authentication.class), eq(resource), eq(action)))
         .thenReturn(allowed);
