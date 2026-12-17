@@ -20,4 +20,26 @@ public class SalesWorkOrderProductAdapter implements WorkOrderSalesProductPort {
         .map(line -> Objects.equals(line.getProductId(), outputProductId))
         .orElse(false);
   }
+
+  @Override
+  public java.util.Set<UUID> linesWithChangedProduct(
+      UUID tenantId, java.util.Map<UUID, UUID> outputProductByLine) {
+    if (outputProductByLine.isEmpty()) {
+      return java.util.Set.of();
+    }
+    var current =
+        lines.findByTenantIdAndIdIn(tenantId, outputProductByLine.keySet()).stream()
+            .filter(line -> Boolean.TRUE.equals(line.getIsActive()))
+            .collect(
+                java.util.stream.Collectors.toMap(
+                    line -> line.getId(),
+                    line -> java.util.Optional.ofNullable(line.getProductId())));
+    return outputProductByLine.entrySet().stream()
+        .filter(
+            entry ->
+                !current.containsKey(entry.getKey())
+                    || !Objects.equals(current.get(entry.getKey()).orElse(null), entry.getValue()))
+        .map(java.util.Map.Entry::getKey)
+        .collect(java.util.stream.Collectors.toSet());
+  }
 }

@@ -309,6 +309,41 @@ public class Batch extends BaseEntity {
     onUpdate();
   }
 
+  /**
+   * Refuses a unit reservation of a lot whose operational or terminal state forbids it, whatever
+   * the units are. A selection command checks it before it judges each unit (QC-STOP-1 R6), so a
+   * lot-level refusal is never reported as a refusal of the units.
+   */
+  public void assertOpenForReleasedUnits() {
+    if (BatchStatus.BLOCKED_FOR_RELEASED_UNIT_CONSUMPTION.contains(this.status)) {
+      throw new BatchNotConsumableException(batchCode, status);
+    }
+  }
+
+  /**
+   * Updates the lot counter for a reservation of specifically identified RELEASED stock units
+   * (QC-STOP-1 B2).
+   *
+   * <p>Unlike {@link #reserve(BigDecimal)}, the quality compatibility projection does not block
+   * this operation: a released unit in a lot with a mixed quality projection can be reserved, and
+   * the caller has already enforced each unit's disposition. True operational and terminal lot
+   * states still block it.
+   */
+  public void reserveReleasedUnits(BigDecimal qty) {
+    if (qty == null || qty.compareTo(BigDecimal.ZERO) <= 0) {
+      throw new BatchDomainException("Reservation amount must be positive for batch " + batchCode);
+    }
+    assertOpenForReleasedUnits();
+    if (getAvailableQuantity().compareTo(qty) < 0) {
+      throw new InsufficientStockException(getId(), batchCode, qty, getAvailableQuantity(), unit);
+    }
+    this.reservedQuantity = this.reservedQuantity.add(qty);
+    if (this.status == BatchStatus.AVAILABLE) {
+      this.status = BatchStatus.RESERVED;
+    }
+    onUpdate();
+  }
+
   /** Release reserved quantity (production order cancellation). */
   public void release(BigDecimal qty) {
     if (qty.compareTo(BigDecimal.ZERO) <= 0) {

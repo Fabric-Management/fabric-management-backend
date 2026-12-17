@@ -54,6 +54,8 @@ public class BatchService {
   private final BatchPrimaryMeasureService primaryMeasureService;
   private final QualityDecisionService qualityDecisionService;
   private final com.fabricmanagement.production.core.stockunit.api.StockUnitOwnershipPort ownership;
+  private final com.fabricmanagement.production.core.stockunit.app.StockUnitAllocationLedger
+      unitLedger;
 
   @Value("${batch.certification.enforce-on-reserve:true}")
   private boolean certEnforceOnReserve;
@@ -203,7 +205,23 @@ public class BatchService {
   public BatchDto toBatchDto(Batch batch) {
     BatchDto dto = BatchDto.from(batch);
     dto.setComposition(resolveComposition(batch));
+    dto.setTrackedByUnit(unitLedger.isTrackedByUnit(batch.getTenantId(), batch.getId()));
     return dto;
+  }
+
+  /** A list of lots with {@code trackedByUnit} decided for the whole page in one query. */
+  private List<BatchDto> toBatchDtos(UUID tenantId, List<Batch> lots) {
+    Set<UUID> tracked =
+        unitLedger.trackedBatchIds(tenantId, lots.stream().map(Batch::getId).toList());
+    return lots.stream()
+        .map(
+            lot -> {
+              BatchDto dto = BatchDto.from(lot);
+              dto.setComposition(resolveComposition(lot));
+              dto.setTrackedByUnit(tracked.contains(lot.getId()));
+              return dto;
+            })
+        .toList();
   }
 
   @Transactional(readOnly = true)
@@ -211,9 +229,7 @@ public class BatchService {
     UUID tenantId = TenantContext.requireTenantId();
     log.debug("Getting all batches: tenantId={}", tenantId);
 
-    return batchRepository.findByTenantIdAndIsActiveTrue(tenantId).stream()
-        .map(this::toBatchDto)
-        .toList();
+    return toBatchDtos(tenantId, batchRepository.findByTenantIdAndIsActiveTrue(tenantId));
   }
 
   @Transactional(readOnly = true)
@@ -239,9 +255,8 @@ public class BatchService {
     UUID tenantId = TenantContext.requireTenantId();
     log.debug("Getting batches by productId: tenantId={}, productId={}", tenantId, productId);
 
-    return batchRepository.findByTenantIdAndProductIdAndIsActiveTrue(tenantId, productId).stream()
-        .map(this::toBatchDto)
-        .toList();
+    return toBatchDtos(
+        tenantId, batchRepository.findByTenantIdAndProductIdAndIsActiveTrue(tenantId, productId));
   }
 
   // ── QC release ─────────────────────────────────────────────────────────────
@@ -279,8 +294,12 @@ public class BatchService {
         request.getQuantity(),
         request.getReferenceType());
 
+    // ADR-0011 Amendment 3 §A: a lot with stock units is reserved by naming its units. Refused
+    // before the ownership gate, so the caller learns the rule and not that a unit is held.
+    unitLedger.assertQuantityPathAllowed(tenantId, loadBatchWithLock(batchId, tenantId));
     ownership.assertAnonymousLotsFree(java.util.List.of(batchId));
     Batch batch = loadBatchWithLock(batchId, tenantId);
+    unitLedger.assertQuantityPathAllowed(tenantId, batch);
     assertGotsCertificationValid(batch);
     var resolution = primaryMeasureService.resolve(batch);
     BigDecimal canonicalQuantity =
@@ -338,12 +357,23 @@ public class BatchService {
         batchId,
         reservationId);
 
+    // The lock order of every unit writer: stock gate, product, lot. A draw or a quality decision
+    // on this lot runs before or after this release, never in the middle of it.
+    ownership.lockLots(java.util.List.of(batchId));
     BatchReservation reservation = loadReservationWithLock(reservationId, tenantId);
 
     if (!reservation.getBatchId().equals(batchId)) {
       throw new BatchDomainException(
           "Reservation " + reservationId + " does not belong to batch " + batchId);
     }
+    // QC-STOP-1 B3: the units come back with their current quantity; recorded draws stay.
+    unitLedger.assertManualReleaseAllowed(reservation);
+    unitLedger.closeLinks(
+        tenantId,
+        currentActor(),
+        reservation,
+        com.fabricmanagement.production.core.stockunit.app.StockUnitAllocationLedger
+            .REASON_MANUAL_RELEASE);
 
     BigDecimal releasedQty = reservation.cancel();
 
@@ -387,12 +417,21 @@ public class BatchService {
         batchId,
         reservationId);
 
+    ownership.lockLots(java.util.List.of(batchId));
     BatchReservation reservation = loadReservationWithLock(reservationId, tenantId);
 
     if (!reservation.getBatchId().equals(batchId)) {
       throw new BatchDomainException(
           "Reservation " + reservationId + " does not belong to batch " + batchId);
     }
+    // QC-STOP-1 B3: completing returns only what was not drawn; the links close with it.
+    unitLedger.assertManualReleaseAllowed(reservation);
+    unitLedger.closeLinks(
+        tenantId,
+        currentActor(),
+        reservation,
+        com.fabricmanagement.production.core.stockunit.app.StockUnitAllocationLedger
+            .REASON_RESERVATION_COMPLETED);
 
     BigDecimal releasedQty = reservation.complete();
 
@@ -459,6 +498,9 @@ public class BatchService {
         request.getReservationId());
 
     Batch batch = loadBatchWithLock(batchId, tenantId);
+    // ADR-0011 Amendment 3 §A: both forms (against a reservation, and from available stock) are
+    // refused for a lot with stock units; a draw names the unit it comes from.
+    unitLedger.assertQuantityPathAllowed(tenantId, batch);
 
     UUID referenceId = null;
     String referenceType = null;
@@ -548,30 +590,38 @@ public class BatchService {
   /**
    * Validates GOTS certification for organic FIBER batches before reserve/start-production.
    *
-   * <p>Package-private: intentionally accessible to {@link BatchOperationsService} which handles
-   * {@code startProduction}. Not intended for use outside the {@code batch.app} package.
+   * <p>Also used by {@link BatchOperationsService} ({@code startProduction}) and by the unit
+   * reservation of a work order (QC-STOP-1 B2), which applies the same certification rule.
    *
    * <p>Technical debt: organic detection is based on attributes key {@code fiber_organic_cert_no};
    * consider a dedicated {@code BatchAttribute.ORGANIC} flag in future.
    */
-  void assertGotsCertificationValid(Batch batch) {
-    if (!certEnforceOnReserve) return;
-    if (batch.getProductType() != ProductType.FIBER) return;
-    boolean isOrganic =
-        batch.getAttributes() != null && batch.getAttributes().containsKey("fiber_organic_cert_no");
-    if (!isOrganic) return;
-
-    LocalDate today = LocalDate.now();
+  public void assertGotsCertificationValid(Batch batch) {
+    if (gotsCertificationValid(batch)) return;
     List<BatchCertification> certs =
         batchCertificationRepository.findByBatch_IdAndIsActiveTrueWithAssociations(batch.getId());
-    boolean hasValid =
-        certs.stream()
-            .filter(cert -> BatchCertificationPredicates.isCertificationStillValid(cert, today))
-            .anyMatch(BatchCertificationPredicates::isGotsCertification);
-    if (hasValid) return;
-
     LocalDate expiredDate = findLatestExpiredDateAmongGots(certs);
     throw new BatchCertificationExpiredException(batch.getBatchCode(), "GOTS", expiredDate);
+  }
+
+  /**
+   * Whether the lot's organic certificate lets its stock be reserved now: the same rule as {@link
+   * #assertGotsCertificationValid}, without the refusal, so that a picker can say why before the
+   * command does (QC-STOP-1 F6).
+   */
+  public boolean gotsCertificationValid(Batch batch) {
+    if (!certEnforceOnReserve) return true;
+    if (batch.getProductType() != ProductType.FIBER) return true;
+    boolean isOrganic =
+        batch.getAttributes() != null && batch.getAttributes().containsKey("fiber_organic_cert_no");
+    if (!isOrganic) return true;
+
+    LocalDate today = LocalDate.now();
+    return batchCertificationRepository
+        .findByBatch_IdAndIsActiveTrueWithAssociations(batch.getId())
+        .stream()
+        .filter(cert -> BatchCertificationPredicates.isCertificationStillValid(cert, today))
+        .anyMatch(BatchCertificationPredicates::isGotsCertification);
   }
 
   private static LocalDate findLatestExpiredDateAmongGots(List<BatchCertification> certs) {
@@ -620,6 +670,11 @@ public class BatchService {
             () ->
                 new BatchUnitMeasureMismatchException(
                     batch.getId(), batch.getUnit(), resolution.primaryUnit()));
+  }
+
+  private static UUID currentActor() {
+    UUID actorId = TenantContext.getCurrentUserId();
+    return actorId != null ? actorId : TenantContext.SYSTEM_ACTOR_ID;
   }
 
   private Batch loadBatchWithLock(UUID id, UUID tenantId) {

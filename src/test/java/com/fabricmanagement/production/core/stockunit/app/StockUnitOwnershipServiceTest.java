@@ -7,9 +7,7 @@ import static org.mockito.Mockito.*;
 import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
 import com.fabricmanagement.platform.realtime.app.LiveEditLeaseService;
 import com.fabricmanagement.production.core.batch.domain.Batch;
-import com.fabricmanagement.production.core.batch.domain.BatchReservation;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
-import com.fabricmanagement.production.core.batch.infra.repository.BatchReservationRepository;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnit;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnitAllocation;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnitStatus;
@@ -21,7 +19,6 @@ import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,7 +35,6 @@ class StockUnitOwnershipServiceTest {
   @Mock StockUnitRepository pieces;
   @Mock StockUnitSoftHoldRepository holds;
   @Mock StockUnitAllocationRepository allocations;
-  @Mock BatchReservationRepository reservations;
   @Mock EntityManager entityManager;
   @InjectMocks StockUnitOwnershipService service;
   final UUID tenant = UUID.randomUUID(),
@@ -65,31 +61,28 @@ class StockUnitOwnershipServiceTest {
   }
 
   @Test
-  void legitimateWorkOrderReservationCanBeConsumedUnderTheInventoryGate() {
-    var reservation =
-        BatchReservation.create(
-            tenant,
-            lotId,
-            workOrder,
-            "WORK_ORDER",
-            new BigDecimal("30"),
-            "KG",
-            "Northbridge weaving input");
-    when(reservations.findFirstByTenantIdAndBatchIdAndReferenceIdAndStatusInAndIsActiveTrue(
-            eq(tenant), eq(lotId), eq(workOrder), anyCollection()))
-        .thenReturn(Optional.of(reservation));
+  void exactWorkOrderLinkCanBeConsumedUnderTheInventoryGate() {
+    when(allocations.findByTenantIdAndStockUnitIdInAndStatus(eq(tenant), anyCollection(), any()))
+        .thenReturn(List.of(workOrderLink(workOrder)));
     service.assertReservedConsumption(pieceId, workOrder);
-    var ordered = inOrder(leases, batches, reservations);
+    var ordered = inOrder(leases, batches, allocations);
     ordered.verify(leases, times(2)).lock(any());
     ordered.verify(batches).findByIdAndTenantIdForUpdate(lotId, tenant);
     ordered
-        .verify(reservations)
-        .findFirstByTenantIdAndBatchIdAndReferenceIdAndStatusInAndIsActiveTrue(
-            eq(tenant), eq(lotId), eq(workOrder), anyCollection());
+        .verify(allocations)
+        .findByTenantIdAndStockUnitIdInAndStatus(eq(tenant), anyCollection(), any());
   }
 
   @Test
   void unrelatedWorkOrderCannotUseTheReservedStatusAsAuthority() {
+    assertThatThrownBy(() -> service.assertReservedConsumption(pieceId, workOrder))
+        .isInstanceOf(StockUnitHeldException.class);
+  }
+
+  @Test
+  void anotherWorkOrdersLinkIsRefused() {
+    when(allocations.findByTenantIdAndStockUnitIdInAndStatus(eq(tenant), anyCollection(), any()))
+        .thenReturn(List.of(workOrderLink(UUID.randomUUID())));
     assertThatThrownBy(() -> service.assertReservedConsumption(pieceId, workOrder))
         .isInstanceOf(StockUnitHeldException.class);
   }
@@ -111,6 +104,30 @@ class StockUnitOwnershipServiceTest {
         .thenReturn(List.of(allocation));
     assertThatThrownBy(() -> service.assertReservedConsumption(pieceId, workOrder))
         .isInstanceOf(StockUnitHeldException.class);
-    verifyNoInteractions(reservations);
+  }
+
+  @Test
+  void aWorkOrderLinkHoldsItsUnitAgainstEveryOtherWriterEvenWhenTheUnitIsPartial() {
+    // A bale drawn from under its reservation is PARTIAL; the link, not the status, owns it.
+    var partial = StockUnit.builder().batchId(lotId).status(StockUnitStatus.PARTIAL).build();
+    partial.setId(pieceId);
+    when(pieces.findByTenantIdAndIdInAndIsActiveTrue(tenant, List.of(pieceId)))
+        .thenReturn(List.of(partial));
+    when(allocations.findByTenantIdAndStockUnitIdInAndStatus(eq(tenant), anyCollection(), any()))
+        .thenReturn(List.of(workOrderLink(workOrder)));
+    assertThatThrownBy(() -> service.assertAvailable(List.of(pieceId), null, null))
+        .isInstanceOf(StockUnitHeldException.class);
+  }
+
+  private StockUnitAllocation workOrderLink(UUID owner) {
+    return StockUnitAllocation.allocateForWorkOrder(
+        pieceId,
+        lotId,
+        UUID.randomUUID(),
+        owner,
+        new BigDecimal("250"),
+        "KG",
+        UUID.randomUUID(),
+        Instant.now());
   }
 }

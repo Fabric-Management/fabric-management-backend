@@ -17,6 +17,13 @@ public interface StockUnitOwnershipPort {
 
   void assertAvailable(Collection<UUID> pieceIds, UUID ownLineId, UUID ownSessionId);
 
+  /**
+   * The units among {@code pieceIds} that {@link #assertAvailable} would refuse because another
+   * owner holds them, for a command that reports every refused unit at once. Units not found are
+   * left to the caller.
+   */
+  Set<UUID> heldPieces(Collection<UUID> pieceIds, UUID ownLineId, UUID ownSessionId);
+
   /** Checks all stock owners before permitting consumption against a work-order reservation. */
   void assertReservedConsumption(UUID pieceId, UUID workOrderId);
 

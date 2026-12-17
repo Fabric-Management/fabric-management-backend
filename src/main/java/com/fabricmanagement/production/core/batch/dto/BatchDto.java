@@ -98,6 +98,15 @@ public class BatchDto {
   @Schema(description = "Additional remarks/notes")
   private String remarks;
 
+  @Schema(
+      description =
+          "True when the lot has active stock units (bales, rolls). Such a lot moves only by"
+              + " unit: reserving or consuming a quantity of it is refused with"
+              + " BATCH_TRACKED_BY_UNIT, and the unit reservation and consumption reads apply."
+              + " The same rule decides this flag in the list and in the detail",
+      requiredMode = Schema.RequiredMode.REQUIRED)
+  private boolean trackedByUnit;
+
   /**
    * Effective composition snapshot of a FIBER batch ({@code Fiber.id -> percentage}), captured at
    * creation: {@code {fiberId: 100}} for a pure fibre. Later catalogue edits do not change it.

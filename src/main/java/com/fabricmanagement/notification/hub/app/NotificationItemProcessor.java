@@ -112,17 +112,18 @@ public class NotificationItemProcessor {
       // Log kaydı
       var notifLog =
           NotificationLog.from(
-              item.getTenantId(),
-              item.getRecipientId(),
-              item.getEventType(),
-              item.getChannel(),
-              item.getImportance(),
-              title,
-              body,
-              item.getLocale(),
-              extractReferenceId(item),
-              extractReferenceType(item),
-              null);
+                  item.getTenantId(),
+                  item.getRecipientId(),
+                  item.getEventType(),
+                  item.getChannel(),
+                  item.getImportance(),
+                  title,
+                  body,
+                  item.getLocale(),
+                  extractReferenceId(item),
+                  extractReferenceType(item),
+                  null)
+              .withReferenceDetail(extractUuid(item, "referenceDetailId"));
       logRepo.save(notifLog);
 
       item.markSent();
@@ -193,7 +194,11 @@ public class NotificationItemProcessor {
   // ---- Yardımcı ----
 
   private UUID extractReferenceId(NotificationQueue item) {
-    String refId = item.getPayload().get("referenceId");
+    return extractUuid(item, "referenceId");
+  }
+
+  private UUID extractUuid(NotificationQueue item, String key) {
+    String refId = item.getPayload().get(key);
     if (refId == null) return null;
     try {
       return UUID.fromString(refId);

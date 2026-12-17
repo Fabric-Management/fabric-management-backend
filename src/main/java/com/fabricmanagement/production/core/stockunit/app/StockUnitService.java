@@ -62,11 +62,11 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>Domain event publishing — via {@link ApplicationEventPublisher}
  * </ul>
  *
- * <h2>F5: RESERVED → Consume Flow</h2>
+ * <h2>Work-order draws (QC-STOP-1 B3)</h2>
  *
- * <p>If a StockUnit is RESERVED, it must be consumed via {@link #consumeReserved(UUID, BigDecimal,
- * UUID)} which releases the reservation and immediately consumes in one atomic operation. This
- * avoids the 2-call dance of {@code releaseReservation()} → {@code consume()} and
+ * <p>A unit that a work order holds is drawn through {@link #drawForWorkOrder(UUID, BigDecimal,
+ * UUID, UUID)}: the active link, not the unit's status, proves ownership, and the link stays the
+ * owner after a partial draw. {@link #consume(UUID, BigDecimal)} is for stock nobody holds.
  *
  * <p>Historical note: Pre-Sprint 2 Batch counter discrepancies (if any) are detected nightly by
  * StockUnitReconciliationService. All new operations maintain atomic Batch ↔ StockUnit
@@ -84,6 +84,8 @@ public class StockUnitService {
   private final ApplicationEventPublisher eventPublisher;
   private final WarehouseLocationPort warehouseLocationPort;
   private final com.fabricmanagement.production.core.stockunit.api.StockUnitOwnershipPort ownership;
+  private final StockUnitAllocationLedger ledger;
+  private final StockRefusals refusals;
 
   // ── Creation ─────────────────────────────────────────────────────────────
 
@@ -226,15 +228,20 @@ public class StockUnitService {
     UUID actorId = TenantContext.getCurrentUserId();
     ownership.assertAvailable(List.of(stockUnitId), null, null);
     StockUnit unit = loadUnit(stockUnitId, tenantId);
-    Batch batch = loadBatchForUpdate(unit.getBatchId(), tenantId);
+    Batch batch = ledger.lockLot(tenantId, unit.getBatchId());
+    ledger.refresh(unit);
 
     BigDecimal prevWeight = unit.getCurrentWeight();
     StockUnitStatus prevStatus = unit.getStatus();
+    // QC-STOP-1 F1: the lot is debited in its own measure; a partial weight draw from a unit
+    // counted by length is refused before anything changes.
+    unit.assertQualityReleased();
+    BigDecimal lotQuantity = ledger.lotQuantityOfDraw(batch, unit, amount);
 
     unit.consume(amount);
     unit = stockUnitRepository.save(unit);
 
-    batch.consumeReleasedUnitFromAvailable(amount);
+    batch.consumeReleasedUnitFromAvailable(lotQuantity);
     batchRepository.save(batch);
 
     writeAuditLog(
@@ -262,7 +269,7 @@ public class StockUnitService {
         new BatchConsumedEvent(
             tenantId,
             batch.getId(),
-            amount,
+            lotQuantity,
             batch.getUnit(),
             batch.getLocationId(),
             unit.getId(),
@@ -286,41 +293,82 @@ public class StockUnitService {
   }
 
   /**
-   * Consumes from a RESERVED StockUnit atomically — releases the reservation and consumes in one
-   * transaction.
+   * Draws from a unit that a work order holds through an active reservation link.
    *
-   * <p>This is the preferred path for work-order-driven consumption where the unit was previously
-   * reserved. Avoids the race window of releaseReservation() → consume().
+   * <p>Kept for callers that name only the work order: the exact link is resolved here. A unit that
+   * is merely marked {@code RESERVED}, or held by anybody else, is refused.
    *
    * @param stockUnitId the reserved unit
    * @param amount weight to consume
-   * @param workOrderId the consuming work order (for audit trail)
+   * @param workOrderId the work order that must own the unit
    */
   @Transactional
   public StockUnit consumeReserved(UUID stockUnitId, BigDecimal amount, UUID workOrderId) {
+    WorkOrderDraw draw = drawForWorkOrder(stockUnitId, amount, workOrderId, null);
+    if (draw.reservationId() == null) {
+      // The unreserved path is consume(); this entry is only for stock the work order holds.
+      throw new com.fabricmanagement.production.core.stockunit.domain.exception
+          .StockUnitHeldException();
+    }
+    return draw.unit();
+  }
+
+  /**
+   * A work order's draw from a unit (QC-STOP-1 B3). Under the lot lock the unit's active link is
+   * read again and decides the path:
+   *
+   * <ul>
+   *   <li>a link to this work order: the draw debits that exact reservation, the link and the lot
+   *       counter together; the unit stays owned until it is exhausted or the link is closed. A
+   *       named {@code reservationId} must be that link's reservation;
+   *   <li>no link: the unit is drawn as unreserved stock. A named reservation is then stale, and a
+   *       unit that is only marked {@code RESERVED} has no known owner and authorises nothing;
+   *   <li>a link to anybody else: refused.
+   * </ul>
+   *
+   * <p>The caller has checked the work order itself (status, hold) and holds its lock.
+   */
+  @Transactional
+  public WorkOrderDraw drawForWorkOrder(
+      UUID stockUnitId, BigDecimal amount, UUID workOrderId, UUID reservationId) {
     UUID tenantId = TenantContext.requireTenantId();
     UUID actorId = TenantContext.getCurrentUserId();
-    ownership.assertReservedConsumption(stockUnitId, workOrderId);
     StockUnit unit = loadUnit(stockUnitId, tenantId);
-    Batch batch = loadBatchForUpdate(unit.getBatchId(), tenantId);
-
-    unit.assertQualityReleased();
-    if (unit.getStatus() != StockUnitStatus.RESERVED) {
-      throw new StockUnitDomainException(
-          String.format(
-              "StockUnit %s is not RESERVED (status=%s). Use consume() for AVAILABLE/PARTIAL units.",
-              unit.getBarcode(), unit.getStatus()));
-    }
+    Batch batch = ledger.lockLot(tenantId, unit.getBatchId());
+    ledger.refresh(unit);
 
     BigDecimal prevWeight = unit.getCurrentWeight();
-
-    // Release → consume in a single method call to bypass status check
-    unit.releaseReservation();
-    unit.consume(amount);
-    unit = stockUnitRepository.save(unit);
-
-    batch.consumeReleasedUnitFromReservation(amount);
-    batchRepository.save(batch);
+    StockUnitStatus prevStatus = unit.getStatus();
+    var link = ledger.activeLink(tenantId, stockUnitId);
+    UUID debitedReservationId = null;
+    BigDecimal lotQuantity;
+    String auditReason;
+    if (link.isPresent()) {
+      var owned = ledger.requireWorkOrderLink(link.get(), workOrderId, reservationId);
+      var draw = ledger.drawAgainstLink(tenantId, actorId, batch, unit, owned, amount);
+      debitedReservationId = draw.reservationId();
+      lotQuantity = draw.lotQuantity();
+      auditReason =
+          "Reserved consumption — workOrder: "
+              + workOrderId
+              + "; reservation: "
+              + debitedReservationId;
+    } else {
+      if (reservationId != null) {
+        throw ledger.reservationNotHoldingUnit(tenantId, reservationId);
+      }
+      if (unit.getStatus() == StockUnitStatus.RESERVED) {
+        throw refusals.ownershipUnresolved(unit.getBarcode());
+      }
+      ownership.assertAvailable(List.of(stockUnitId), null, null);
+      unit.assertQualityReleased();
+      lotQuantity = ledger.lotQuantityOfDraw(batch, unit, amount);
+      unit.consume(amount);
+      unit = stockUnitRepository.save(unit);
+      batch.consumeReleasedUnitFromAvailable(lotQuantity);
+      batchRepository.save(batch);
+      auditReason = "Work-order consumption — workOrder: " + workOrderId;
+    }
 
     writeAuditLog(
         tenantId,
@@ -331,7 +379,7 @@ public class StockUnitService {
         unit.getCurrentWeight().toPlainString(),
         actorId,
         1,
-        "Reserved consumption — workOrder: " + workOrderId);
+        auditReason);
 
     eventPublisher.publishEvent(
         new StockUnitConsumedEvent(
@@ -342,18 +390,16 @@ public class StockUnitService {
             amount,
             unit.getCurrentWeight(),
             unit.getUnit()));
-
     eventPublisher.publishEvent(
         new BatchConsumedEvent(
             tenantId,
             batch.getId(),
-            amount,
+            lotQuantity,
             batch.getUnit(),
             batch.getLocationId(),
             unit.getId(),
             "STOCK_UNIT"));
-
-    if (unit.getStatus() == StockUnitStatus.DEPLETED) {
+    if (unit.getStatus() == StockUnitStatus.DEPLETED && prevStatus != StockUnitStatus.DEPLETED) {
       eventPublisher.publishEvent(
           new StockUnitDepletedEvent(
               tenantId,
@@ -364,9 +410,15 @@ public class StockUnitService {
               unit.getInitialWeight(),
               unit.getUnit()));
     }
-
-    return unit;
+    return new WorkOrderDraw(unit, debitedReservationId, unit.getCurrentWeight(), unit.getUnit());
   }
+
+  /**
+   * The outcome of a work-order draw: the unit as it now stands, the reservation that was debited
+   * (null for an unreserved draw) and the unit's authoritative remaining quantity.
+   */
+  public record WorkOrderDraw(
+      StockUnit unit, UUID reservationId, BigDecimal remainingQuantity, String remainingUnit) {}
 
   /**
    * Reverses a previous consumption — adds weight back.
@@ -380,15 +432,27 @@ public class StockUnitService {
     UUID tenantId = TenantContext.requireTenantId();
     UUID actorId = TenantContext.getCurrentUserId();
     StockUnit unit = loadUnit(stockUnitId, tenantId);
-    Batch batch = loadBatchForUpdate(unit.getBatchId(), tenantId);
+    Batch batch = ledger.lockLot(tenantId, unit.getBatchId());
+    ledger.refresh(unit);
 
     BigDecimal prevWeight = unit.getCurrentWeight();
+
+    // QC-STOP-1 F2: this route names no draw. Once a reservation link or a work order drew from the
+    // unit, the reversed weight cannot be attributed to the right reservation, link and
+    // consumption record, so it is refused rather than guessed.
+    if (!ledger.drawsTraceableForReversal(tenantId, unit)) {
+      throw refusals.reversalNotTraceable(unit.getBarcode());
+    }
+    if (amount == null || amount.signum() <= 0) {
+      throw new StockUnitDomainException("Reversal amount must be positive");
+    }
+    BigDecimal lotQuantity = ledger.lotQuantityOfReversal(batch, unit, amount);
 
     unit.reverseConsumption(amount, reason);
     unit = stockUnitRepository.save(unit);
 
-    // Sync: Reduce consumed quantity at Batch level
-    batch.reverseConsumption(amount);
+    // Sync: Reduce consumed quantity at Batch level, in the lot's own measure
+    batch.reverseConsumption(lotQuantity);
     batchRepository.save(batch);
 
     // Publish BatchAdjustedEvent to bridge this correction to inventory
@@ -396,7 +460,7 @@ public class StockUnitService {
         new BatchAdjustedEvent(
             tenantId,
             batch.getId(),
-            amount,
+            lotQuantity,
             batch.getUnit(),
             batch.getLocationId(),
             reason,
@@ -429,7 +493,7 @@ public class StockUnitService {
   public StockUnit startTransfer(UUID stockUnitId, UUID targetLocationId) {
     UUID tenantId = TenantContext.requireTenantId();
     UUID actorId = TenantContext.getCurrentUserId();
-    StockUnit unit = loadUnit(stockUnitId, tenantId);
+    StockUnit unit = lockedFreeUnit(tenantId, stockUnitId);
 
     UUID fromLocation = unit.getLocationId();
     unit.startTransfer(targetLocationId);
@@ -619,7 +683,7 @@ public class StockUnitService {
   public StockUnit hold(UUID stockUnitId, String reason) {
     UUID tenantId = TenantContext.requireTenantId();
     UUID actorId = TenantContext.getCurrentUserId();
-    StockUnit unit = loadUnit(stockUnitId, tenantId);
+    StockUnit unit = lockedFreeUnit(tenantId, stockUnitId);
     StockUnitStatus prev = unit.getStatus();
     unit.hold();
     unit = stockUnitRepository.save(unit);
@@ -660,7 +724,7 @@ public class StockUnitService {
   public StockUnit quarantine(UUID stockUnitId, String reason) {
     UUID tenantId = TenantContext.requireTenantId();
     UUID actorId = TenantContext.getCurrentUserId();
-    StockUnit unit = loadUnit(stockUnitId, tenantId);
+    StockUnit unit = lockedFreeUnit(tenantId, stockUnitId);
     StockUnitStatus prev = unit.getStatus();
     unit.quarantine();
     unit = stockUnitRepository.save(unit);
@@ -709,7 +773,7 @@ public class StockUnitService {
   public StockUnit dispose(UUID stockUnitId, String reason) {
     UUID tenantId = TenantContext.requireTenantId();
     UUID actorId = TenantContext.getCurrentUserId();
-    StockUnit unit = loadUnit(stockUnitId, tenantId);
+    StockUnit unit = lockedFreeUnit(tenantId, stockUnitId);
     Batch batch = loadBatchForUpdate(unit.getBatchId(), tenantId);
 
     if (reason == null || reason.isBlank()) {
@@ -717,12 +781,14 @@ public class StockUnitService {
     }
 
     BigDecimal disposedWeight = unit.getCurrentWeight();
+    // QC-STOP-1 F1: the lot loses the unit in its own measure (its length, for fabric).
+    BigDecimal disposedLotQuantity = ledger.lotQuantityOfWholeUnit(batch, unit);
     unit.dispose();
     unit = stockUnitRepository.save(unit);
 
-    if (disposedWeight.compareTo(BigDecimal.ZERO) > 0) {
-      batch.consumeFromAvailable(disposedWeight);
-      batch.recordWaste(disposedWeight);
+    if (disposedLotQuantity.compareTo(BigDecimal.ZERO) > 0) {
+      batch.consumeFromAvailable(disposedLotQuantity);
+      batch.recordWaste(disposedLotQuantity);
       batchRepository.save(batch);
     }
 
@@ -748,12 +814,12 @@ public class StockUnitService {
             unit.getUnit(),
             reason));
 
-    if (disposedWeight.compareTo(BigDecimal.ZERO) > 0) {
+    if (disposedLotQuantity.compareTo(BigDecimal.ZERO) > 0) {
       eventPublisher.publishEvent(
           new BatchWasteRecordedEvent(
               tenantId,
               batch.getId(),
-              disposedWeight,
+              disposedLotQuantity,
               batch.getUnit(),
               batch.getLocationId(),
               WasteCategory.OTHER,
@@ -768,34 +834,49 @@ public class StockUnitService {
     return unit;
   }
 
-  // ── Reservation ───────────────────────────────────────────────────────────
-
-  @Transactional
-  public StockUnit reserve(UUID stockUnitId) {
-    UUID tenantId = TenantContext.requireTenantId();
-    UUID actorId = TenantContext.getCurrentUserId();
-    ownership.assertAvailable(java.util.List.of(stockUnitId), null, null);
+  /**
+   * Loads a unit under the stock gate and its lot lock and refuses it when an active owner holds it
+   * (QC-STOP-1 F2): moving, holding, quarantining or disposing of it would change its status under
+   * a reservation that still counts it. Quality stops held stock through a decision, which
+   * withdraws it.
+   */
+  private StockUnit lockedFreeUnit(UUID tenantId, UUID stockUnitId) {
     StockUnit unit = loadUnit(stockUnitId, tenantId);
-    unit.reserve();
-    unit = stockUnitRepository.save(unit);
-    writeAuditLog(
-        tenantId,
-        stockUnitId,
-        StockUnitAuditLog.OP_RESERVE,
-        "status",
-        StockUnitStatus.AVAILABLE.name(),
-        StockUnitStatus.RESERVED.name(),
-        actorId,
-        1,
-        null);
+    ledger.lockLot(tenantId, unit.getBatchId());
+    ledger.refresh(unit);
+    ledger.assertNotHeld(tenantId, unit);
     return unit;
   }
 
+  // ── Reservation ───────────────────────────────────────────────────────────
+
+  /**
+   * A unit is reserved only for a named owner: a work order ({@code
+   * WorkOrderUnitReservationService}) or a sales-order line ({@code PieceAllocationPort}). A bare
+   * status change would leave a reservation nobody owns, so this entry refuses (QC-STOP-1 B2).
+   */
+  @Transactional
+  public StockUnit reserve(UUID stockUnitId) {
+    UUID tenantId = TenantContext.requireTenantId();
+    loadUnit(stockUnitId, tenantId);
+    throw refusals.ownerRequired();
+  }
+
+  /**
+   * Releases a unit that is marked {@code RESERVED} without any owner (a record from before
+   * QC-STOP-1). A unit that an active link holds is released by its owner's own path, never here.
+   */
   @Transactional
   public StockUnit releaseReservation(UUID stockUnitId) {
     UUID tenantId = TenantContext.requireTenantId();
     UUID actorId = TenantContext.getCurrentUserId();
     StockUnit unit = loadUnit(stockUnitId, tenantId);
+    ledger.lockLot(tenantId, unit.getBatchId());
+    ledger.refresh(unit);
+    if (ledger.activeLink(tenantId, stockUnitId).isPresent()) {
+      throw new com.fabricmanagement.production.core.stockunit.domain.exception
+          .StockUnitHeldException();
+    }
     unit.releaseReservation();
     unit = stockUnitRepository.save(unit);
     writeAuditLog(
@@ -807,7 +888,7 @@ public class StockUnitService {
         unit.getStatus().name(),
         actorId,
         1,
-        null);
+        "Ownerless reservation released");
     return unit;
   }
 

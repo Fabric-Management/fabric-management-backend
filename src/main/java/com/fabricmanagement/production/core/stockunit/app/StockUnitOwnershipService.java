@@ -2,13 +2,12 @@ package com.fabricmanagement.production.core.stockunit.app;
 
 import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
 import com.fabricmanagement.platform.realtime.app.LiveEditLeaseService;
-import com.fabricmanagement.production.core.batch.domain.ReservationStatus;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
-import com.fabricmanagement.production.core.batch.infra.repository.BatchReservationRepository;
 import com.fabricmanagement.production.core.stockunit.api.StockUnitLeaseKeys;
 import com.fabricmanagement.production.core.stockunit.api.StockUnitOwnershipPort;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnit;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnitAllocationStatus;
+import com.fabricmanagement.production.core.stockunit.domain.StockUnitSoftHold;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnitStatus;
 import com.fabricmanagement.production.core.stockunit.domain.exception.StockUnitHeldException;
 import com.fabricmanagement.production.core.stockunit.infra.repository.StockUnitAllocationRepository;
@@ -16,6 +15,7 @@ import com.fabricmanagement.production.core.stockunit.infra.repository.StockUnit
 import com.fabricmanagement.production.core.stockunit.infra.repository.StockUnitSoftHoldRepository;
 import jakarta.persistence.EntityManager;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -35,7 +35,6 @@ public class StockUnitOwnershipService implements StockUnitOwnershipPort {
   private final StockUnitRepository pieces;
   private final StockUnitSoftHoldRepository holds;
   private final StockUnitAllocationRepository allocations;
-  private final BatchReservationRepository reservations;
   private final EntityManager entityManager;
 
   @Override
@@ -106,65 +105,101 @@ public class StockUnitOwnershipService implements StockUnitOwnershipPort {
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public void assertAvailable(Collection<UUID> pieceIds, UUID ownLineId, UUID ownSessionId) {
-    assertOwnership(pieceIds, ownLineId, ownSessionId, false);
+    assertOwnership(pieceIds, ownLineId, ownSessionId);
   }
 
+  /**
+   * The unit must be held, through an active link, by exactly this work order. A unit's {@code
+   * RESERVED} status, or another reservation of the same lot and work order, proves nothing.
+   */
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public void assertReservedConsumption(UUID pieceId, UUID workOrderId) {
-    var units = assertOwnership(List.of(pieceId), null, null, true);
     if (workOrderId == null) throw new StockUnitHeldException();
-    var unit = units.getFirst();
-    var reservation =
-        reservations
-            .findFirstByTenantIdAndBatchIdAndReferenceIdAndStatusInAndIsActiveTrue(
-                TenantContext.requireTenantId(),
-                unit.getBatchId(),
-                workOrderId,
-                Set.of(ReservationStatus.ACTIVE, ReservationStatus.PARTIALLY_CONSUMED))
-            .filter(row -> "WORK_ORDER".equals(row.getReferenceType()))
-            .filter(row -> row.getRemainingQuantity().signum() > 0);
-    if (reservation.isEmpty()) throw new StockUnitHeldException();
+    UUID tenant = TenantContext.requireTenantId();
+    var units = pieces.findByTenantIdAndIdInAndIsActiveTrue(tenant, List.of(pieceId));
+    if (units.size() != 1) throw new StockUnitHeldException();
+    lockLots(Set.of(units.getFirst().getBatchId()));
+    units.forEach(entityManager::refresh);
+    boolean owned =
+        allocations
+            .findByTenantIdAndStockUnitIdInAndStatus(
+                tenant, List.of(pieceId), StockUnitAllocationStatus.ACTIVE)
+            .stream()
+            .anyMatch(row -> row.isHeldByWorkOrder(workOrderId));
+    if (!owned) throw new StockUnitHeldException();
+  }
+
+  /**
+   * The units among {@code pieceIds} that another owner holds now, judged under the lot locks by
+   * the rule {@link #assertAvailable} applies: a provisional lease of another live selection, a
+   * soft hold of another line, any hard owner but the caller's own sales line, or a status that is
+   * not available stock without the caller's own allocation. Units that are not found are left to
+   * the caller. Bulk reads only, so a selection command can report every held unit at once
+   * (QC-STOP-1 R6) with the same verdict as the single-unit gate.
+   */
+  @Override
+  @Transactional(propagation = Propagation.MANDATORY)
+  public Set<UUID> heldPieces(Collection<UUID> pieceIds, UUID ownLineId, UUID ownSessionId) {
+    if (pieceIds.isEmpty()) return Set.of();
+    UUID tenant = TenantContext.requireTenantId();
+    var units = pieces.findByTenantIdAndIdInAndIsActiveTrue(tenant, pieceIds);
+    if (units.isEmpty()) return Set.of();
+    lockLots(units.stream().map(StockUnit::getBatchId).collect(Collectors.toSet()));
+    units.forEach(entityManager::refresh);
+    return held(tenant, units, ownLineId, ownSessionId);
   }
 
   private List<StockUnit> assertOwnership(
-      Collection<UUID> pieceIds, UUID ownLineId, UUID ownSessionId, boolean reservedConsumption) {
+      Collection<UUID> pieceIds, UUID ownLineId, UUID ownSessionId) {
     if (pieceIds.isEmpty()) return List.of();
     UUID tenant = TenantContext.requireTenantId();
     var units = pieces.findByTenantIdAndIdInAndIsActiveTrue(tenant, pieceIds);
     if (units.size() != Set.copyOf(pieceIds).size()) throw new StockUnitHeldException();
-    Set<UUID> lots =
-        units.stream()
-            .map(com.fabricmanagement.production.core.stockunit.domain.StockUnit::getBatchId)
-            .collect(Collectors.toSet());
+    Set<UUID> lots = units.stream().map(StockUnit::getBatchId).collect(Collectors.toSet());
     lockLots(lots);
     units.forEach(entityManager::refresh);
-    boolean leased =
-        productIdsForLots(lots).stream()
-            .anyMatch(
-                product ->
-                    provisionallyHeld(product, ownSessionId).stream().anyMatch(pieceIds::contains));
-    boolean held =
-        holds.findActiveByStockUnitIds(tenant, pieceIds).stream()
-            .anyMatch(hold -> !Objects.equals(hold.getOwnerLineId(), ownLineId));
+    if (!held(tenant, units, ownLineId, ownSessionId).isEmpty()) throw new StockUnitHeldException();
+    return units;
+  }
+
+  /** The one ownership rule of every writer, per unit; the units are locked and read again. */
+  private Set<UUID> held(
+      UUID tenant, Collection<StockUnit> units, UUID ownLineId, UUID ownSessionId) {
+    Set<UUID> ids = units.stream().map(StockUnit::getId).collect(Collectors.toSet());
+    Set<UUID> lots = units.stream().map(StockUnit::getBatchId).collect(Collectors.toSet());
+    Set<UUID> result = new HashSet<>();
+    productIdsForLots(lots)
+        .forEach(
+            product ->
+                provisionallyHeld(product, ownSessionId).stream()
+                    .filter(ids::contains)
+                    .forEach(result::add));
+    holds.findActiveByStockUnitIds(tenant, ids).stream()
+        .filter(hold -> !Objects.equals(hold.getOwnerLineId(), ownLineId))
+        .map(StockUnitSoftHold::getStockUnitId)
+        .forEach(result::add);
     var hard =
         allocations.findByTenantIdAndStockUnitIdInAndStatus(
-            tenant, pieceIds, StockUnitAllocationStatus.ACTIVE);
-    boolean allocated =
-        hard.stream().anyMatch(row -> !Objects.equals(row.getSalesOrderLineId(), ownLineId));
-    boolean physicallyUnavailable =
-        units.stream()
-            .anyMatch(
-                unit ->
-                    unit.getStatus() != StockUnitStatus.AVAILABLE
-                        && unit.getStatus() != StockUnitStatus.PARTIAL
-                        && !(reservedConsumption && unit.getStatus() == StockUnitStatus.RESERVED)
-                        && hard.stream()
-                            .noneMatch(
-                                row ->
-                                    row.getStockUnitId().equals(unit.getId())
-                                        && Objects.equals(row.getSalesOrderLineId(), ownLineId)));
-    if (leased || held || allocated || physicallyUnavailable) throw new StockUnitHeldException();
-    return units;
+            tenant, ids, StockUnitAllocationStatus.ACTIVE);
+    // Any hard owner but the caller's own sales line holds the unit; a work-order link always
+    // does, whatever status its unit shows (a bale drawn under a reservation is PARTIAL).
+    hard.stream()
+        .filter(row -> !row.isHeldBySalesLine(ownLineId))
+        .map(row -> row.getStockUnitId())
+        .forEach(result::add);
+    units.stream()
+        .filter(
+            unit ->
+                unit.getStatus() != StockUnitStatus.AVAILABLE
+                    && unit.getStatus() != StockUnitStatus.PARTIAL
+                    && hard.stream()
+                        .noneMatch(
+                            row ->
+                                row.getStockUnitId().equals(unit.getId())
+                                    && row.isHeldBySalesLine(ownLineId)))
+        .map(StockUnit::getId)
+        .forEach(result::add);
+    return result;
   }
 }

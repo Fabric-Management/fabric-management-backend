@@ -141,9 +141,17 @@ public class QualityDecisionQueryService {
     long totalCount = counts.values().stream().mapToLong(Long::longValue).sum();
     long activeUnitCount =
         stockUnitRepository.countByTenantIdAndBatchIdAndIsActiveTrue(tenantId, batchId);
-    long statusEligibleUnitCount =
+    long fullLotEligibleUnitCount =
         stockUnitRepository.countByTenantIdAndBatchIdAndIsActiveTrueAndStatusIn(
-            tenantId, batchId, QualityDecisionEligibility.unitStatusEligibleStatuses());
+            tenantId,
+            batchId,
+            QualityDecisionEligibility.unitStatusEligibleStatuses(QualityDecisionScope.FULL_LOT));
+    long selectedEligibleUnitCount =
+        stockUnitRepository.countByTenantIdAndBatchIdAndIsActiveTrueAndStatusIn(
+            tenantId,
+            batchId,
+            QualityDecisionEligibility.unitStatusEligibleStatuses(
+                QualityDecisionScope.SELECTED_UNITS));
     var fullLotCapability =
         QualityDecisionEligibility.combine(
             QualityDecisionEligibility.evaluateBatch(
@@ -152,7 +160,7 @@ public class QualityDecisionQueryService {
                 row.getReservedQuantity(),
                 row.getConsumedQuantity()),
             QualityDecisionEligibility.evaluatePopulation(
-                QualityDecisionScope.FULL_LOT, activeUnitCount, statusEligibleUnitCount));
+                QualityDecisionScope.FULL_LOT, activeUnitCount, fullLotEligibleUnitCount));
     var selectedUnitsCapability =
         QualityDecisionEligibility.combine(
             QualityDecisionEligibility.evaluateBatch(
@@ -161,7 +169,7 @@ public class QualityDecisionQueryService {
                 row.getReservedQuantity(),
                 row.getConsumedQuantity()),
             QualityDecisionEligibility.evaluatePopulation(
-                QualityDecisionScope.SELECTED_UNITS, activeUnitCount, statusEligibleUnitCount));
+                QualityDecisionScope.SELECTED_UNITS, activeUnitCount, selectedEligibleUnitCount));
 
     return new QualityBatchSummaryDto(
         row.getBatchId(),

@@ -36,6 +36,19 @@ public class StockUnitQueryService {
         .orElseThrow(() -> new NotFoundException("StockUnit not found with barcode: " + barcode));
   }
 
+  /**
+   * One stock unit of the tenant by id.
+   *
+   * @throws NotFoundException if not found
+   */
+  public StockUnitDto findById(UUID stockUnitId) {
+    UUID tenantId = TenantContext.requireTenantId();
+    return stockUnitRepository
+        .findByIdAndTenantIdAndIsActiveTrue(stockUnitId, tenantId)
+        .map(StockUnitDto::from)
+        .orElseThrow(() -> new NotFoundException("StockUnit not found: " + stockUnitId));
+  }
+
   /** Gets all active and partially consumed stock units for a batch. */
   public List<StockUnitDto> findActiveByBatchId(UUID batchId) {
     UUID tenantId = TenantContext.requireTenantId();

@@ -73,7 +73,9 @@ public class StockUnitCutPlanLedger {
             List.of(source.getId()),
             StockUnitAllocationStatus.ACTIVE);
     if (sourceAllocation.size() != 1
-        || !sourceAllocation.getFirst().getSalesOrderLineId().equals(plan.getTargetLineId()))
+        // A work-order link has no sales line (QC-STOP-1): it is not this target's allocation.
+        || !java.util.Objects.equals(
+            sourceAllocation.getFirst().getSalesOrderLineId(), plan.getTargetLineId()))
       throw StockUnitCutPlanException.conflict(
           "OWNERSHIP_CHANGED", "The source is no longer allocated to this target");
     if (!sourceAllocation.isEmpty()) {
@@ -102,7 +104,10 @@ public class StockUnitCutPlanLedger {
                       StockUnitCutPlanException.conflict(
                           "UNIT_CHANGED", "The source lot unit changed"));
       if (releasedLot.signum() > 0) batch.release(releasedLot);
-      old.release(actor, now, "VERIFIED_CUT");
+      // A link blocked by quality is reconciled here: the verified cut releases it once, with a
+      // reason that keeps the stop visible in its history (QC-STOP-1 D2).
+      old.release(
+          actor, now, old.isQualityBlocked() ? "QUALITY_BLOCKED_CUT_VERIFIED" : "VERIFIED_CUT");
       allocations.saveAndFlush(old);
       if (targetActive) {
         if (delivery.getQualityDisposition() == QualityDisposition.RELEASED) delivery.reserve();
@@ -173,8 +178,15 @@ public class StockUnitCutPlanLedger {
     String prefix =
         parent.getSerialNumber() == null ? parent.getBarcode() : parent.getSerialNumber();
     prefix = prefix.substring(0, Math.min(prefix.length(), 63));
+    // A stopped source passes its finding on: its outputs are never reset to an inspection that a
+    // later release could clear without seeing the original decision (QC-STOP-1 D2).
+    boolean stopped =
+        parent.getQualityDisposition() == QualityDisposition.QUARANTINED
+            || parent.getQualityDisposition() == QualityDisposition.NONCONFORMING;
     QualityDisposition quality =
-        activeTarget ? parent.getQualityDisposition() : QualityDisposition.PENDING_INSPECTION;
+        activeTarget || stopped
+            ? parent.getQualityDisposition()
+            : QualityDisposition.PENDING_INSPECTION;
     var child =
         StockUnit.create(
             TenantContext.requireTenantId(),

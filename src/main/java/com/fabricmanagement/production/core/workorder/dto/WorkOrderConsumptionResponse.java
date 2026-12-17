@@ -2,6 +2,7 @@ package com.fabricmanagement.production.core.workorder.dto;
 
 import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.production.core.workorder.domain.WorkOrderConsumption;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -19,9 +20,30 @@ public record WorkOrderConsumptionResponse(
     String unit,
     UUID qualityGradeId,
     Instant consumedAt,
-    UUID consumedBy) {
+    UUID consumedBy,
+    @Schema(
+            description =
+                "The reservation this draw debited; null for a draw from unreserved stock",
+            nullable = true)
+        UUID reservationId,
+    @Schema(
+            description =
+                "The stock unit's authoritative remaining quantity after this draw. Returned by"
+                    + " the draw command only; null in history reads",
+            nullable = true)
+        BigDecimal remainingQuantity,
+    @Schema(
+            description = "Unit of measure of remainingQuantity; null in history reads",
+            nullable = true)
+        String remainingUnit) {
 
   public static WorkOrderConsumptionResponse from(WorkOrderConsumption entity) {
+    return from(entity, null, null);
+  }
+
+  /** The draw command's answer: the record with what is now left on the unit. */
+  public static WorkOrderConsumptionResponse from(
+      WorkOrderConsumption entity, BigDecimal remainingQuantity, String remainingUnit) {
     if (entity == null) {
       return null;
     }
@@ -37,7 +59,10 @@ public record WorkOrderConsumptionResponse(
         entity.getUnit(),
         entity.getQualityGradeId(),
         entity.getConsumedAt(),
-        entity.getConsumedBy());
+        entity.getConsumedBy(),
+        entity.getBatchReservationId(),
+        remainingQuantity,
+        remainingUnit);
   }
 
   public static List<WorkOrderConsumptionResponse> from(List<WorkOrderConsumption> entities) {

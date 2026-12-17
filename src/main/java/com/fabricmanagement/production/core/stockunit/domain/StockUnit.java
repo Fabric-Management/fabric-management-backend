@@ -577,6 +577,54 @@ public class StockUnit extends BaseEntity {
     transitionStatus(StockUnitStatus.RESERVED);
   }
 
+  /**
+   * Reserves the whole remainder of a partly used fibre bale for a work order (EXE-D-001).
+   *
+   * <p>The general transition table has no {@code PARTIAL → RESERVED}: a partly used roll or bobbin
+   * keeps its own rules. This is the one context that allows it, and the caller has already
+   * established that the bale has no active owner.
+   *
+   * @throws StockUnitDomainException if this is not a partly used, released fibre bale
+   */
+  public void reserveRemainderForWorkOrder() {
+    assertQualityReleased();
+    if (status != StockUnitStatus.PARTIAL
+        || productType != ProductType.FIBER
+        || packageType != PackageType.BALE) {
+      throw new StockUnitDomainException(
+          String.format(
+              "StockUnit %s cannot be reserved at its remaining weight: only a partly used fibre"
+                  + " bale can (status=%s, product=%s, package=%s).",
+              barcode, status, productType, packageType));
+    }
+    this.status = StockUnitStatus.RESERVED;
+    onUpdate();
+  }
+
+  /**
+   * Draws weight from a unit that an active reservation owns. The caller has verified that link;
+   * the status alone never proves ownership. A partial draw leaves the unit {@code PARTIAL} and the
+   * link stays its owner; drawing the last of it depletes the unit.
+   *
+   * @throws StockUnitDomainException if the unit is not released stock that a link can hold
+   * @throws InsufficientWeightException if amount exceeds currentWeight
+   */
+  public void consumeUnderReservation(BigDecimal amount) {
+    assertQualityReleased();
+    validatePositive(amount, "Consumption amount");
+    if (status != StockUnitStatus.RESERVED && status != StockUnitStatus.PARTIAL) {
+      throw new StockUnitDomainException(
+          String.format(
+              "StockUnit %s cannot be drawn against a reservation in status %s.", barcode, status));
+    }
+    if (amount.compareTo(currentWeight) > 0) {
+      throw new InsufficientWeightException(barcode, amount, currentWeight);
+    }
+    this.currentWeight = this.currentWeight.subtract(amount);
+    recalculateStatusAfterWeightChange();
+    onUpdate();
+  }
+
   /** A verified split replaces this physical package; its original measurements remain evidence. */
   public void completePlannedSplit() {
     if (!Set.of(

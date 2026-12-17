@@ -46,7 +46,6 @@ import com.fabricmanagement.product.qualitygrade.domain.QualityGrade;
 import com.fabricmanagement.production.core.batch.app.BatchService;
 import com.fabricmanagement.production.core.batch.dto.BatchDto;
 import com.fabricmanagement.production.core.batch.dto.CreateBatchRequest;
-import com.fabricmanagement.production.core.batch.dto.ReserveRequest;
 import com.fabricmanagement.production.core.stockunit.app.StockUnitService;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnit;
 import com.fabricmanagement.sales.ownership.app.CustomerAccountTeamService;
@@ -326,12 +325,9 @@ class SalesQuoteDemoSeederTest {
     // The draft line stays free-entry: no lots selected.
     assertThat(lines.stream().filter(line -> line.getSelectedLots() == null)).hasSize(1);
 
-    // Hard reservation: 200 m on the Ecru bulk lot, seeded through BatchService.reserve.
-    ArgumentCaptor<ReserveRequest> reserveCaptor = ArgumentCaptor.forClass(ReserveRequest.class);
-    verify(batchService, times(1))
-        .reserve(eq(batchIdsByCode.get("LOT-24020")), reserveCaptor.capture());
-    assertThat(reserveCaptor.getValue().getQuantity()).isEqualByComparingTo("200");
-    assertThat(reserveCaptor.getValue().getReferenceType()).isEqualTo("SALES_ORDER");
+    // QC-STOP-1 B1: the Ecru lot is tracked by roll, so the seed makes no quantity reservation on
+    // it (or on any lot); an ownerless hold is no longer seeded.
+    verify(batchService, never()).reserve(any(), any());
   }
 
   @Test

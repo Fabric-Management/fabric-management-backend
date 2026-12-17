@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -316,6 +317,72 @@ public interface StockUnitRepository extends JpaRepository<StockUnit, UUID> {
       @Param("tenantId") UUID tenantId,
       @Param("batchId") UUID batchId,
       @Param("excludedStatus") StockUnitStatus excludedStatus);
+
+  /**
+   * Released units of a lot that nobody holds: no active hard allocation, no active soft hold and
+   * not in {@code leased} (provisional ownership of a live selection) (QC-STOP-1 B6, F6). {@code
+   * leased} must not be empty. A whole unit always qualifies; a partly used one qualifies as a
+   * fibre bale (EXE-D-001), or as any unit when {@code anyPartial} asks for stock to draw directly.
+   *
+   * <p>Unpaged on purpose: the caller applies the measure rule the command applies (supported
+   * conversion, exact quantities, R4) in code and pages the result, so that the page and its total
+   * count only what the command would accept. One query per lot.
+   */
+  @Query(
+      """
+      SELECT s FROM StockUnit s
+      WHERE s.tenantId = :tenantId
+        AND s.batchId = :batchId
+        AND s.isActive = true
+        AND s.qualityDisposition = com.fabricmanagement.production.core.stockunit.domain.QualityDisposition.RELEASED
+        AND (s.status = com.fabricmanagement.production.core.stockunit.domain.StockUnitStatus.AVAILABLE
+             OR (s.status = com.fabricmanagement.production.core.stockunit.domain.StockUnitStatus.PARTIAL
+                 AND (:anyPartial = true
+                      OR (s.productType = com.fabricmanagement.product.core.domain.ProductType.FIBER
+                          AND s.packageType = com.fabricmanagement.production.core.stockunit.domain.PackageType.BALE))))
+        AND LOWER(s.barcode) LIKE :pattern
+        AND s.id NOT IN :leased
+        AND NOT EXISTS (SELECT a.id FROM StockUnitAllocation a
+                        WHERE a.tenantId = s.tenantId AND a.stockUnitId = s.id
+                          AND a.status = com.fabricmanagement.production.core.stockunit.domain.StockUnitAllocationStatus.ACTIVE)
+        AND NOT EXISTS (SELECT h.id FROM StockUnitSoftHold h
+                        WHERE h.tenantId = s.tenantId AND h.stockUnitId = s.id
+                          AND h.status = com.fabricmanagement.production.core.stockunit.domain.StockUnitSoftHoldStatus.ACTIVE
+                          AND h.isActive = true)
+      """)
+  List<StockUnit> findUnownedReleasedUnits(
+      @Param("tenantId") UUID tenantId,
+      @Param("batchId") UUID batchId,
+      @Param("anyPartial") boolean anyPartial,
+      @Param("pattern") String pattern,
+      @Param("leased") Collection<UUID> leased,
+      Sort sort);
+
+  /**
+   * Units marked RESERVED that no active allocation holds: reservations from before QC-STOP-1 whose
+   * owner was never recorded (B8).
+   */
+  @Query(
+      """
+      SELECT s FROM StockUnit s
+      WHERE s.tenantId = :tenantId
+        AND s.isActive = true
+        AND s.status = com.fabricmanagement.production.core.stockunit.domain.StockUnitStatus.RESERVED
+        AND NOT EXISTS (SELECT a.id FROM StockUnitAllocation a
+                        WHERE a.tenantId = s.tenantId AND a.stockUnitId = s.id
+                          AND a.status = com.fabricmanagement.production.core.stockunit.domain.StockUnitAllocationStatus.ACTIVE)
+      ORDER BY s.batchId ASC, s.barcode ASC
+      """)
+  List<StockUnit> findOwnerlessReservedUnits(@Param("tenantId") UUID tenantId);
+
+  /** Whether any work order recorded consumption of the unit (QC-STOP-1 F2). */
+  @Query(
+      """
+      SELECT COUNT(c) > 0 FROM WorkOrderConsumption c
+      WHERE c.tenantId = :tenantId AND c.stockUnitId = :stockUnitId
+      """)
+  boolean hasWorkOrderConsumption(
+      @Param("tenantId") UUID tenantId, @Param("stockUnitId") UUID stockUnitId);
 
   interface AvailabilityVectorRow {
     UUID getBatchId();

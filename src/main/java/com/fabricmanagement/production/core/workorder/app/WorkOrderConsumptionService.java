@@ -6,18 +6,15 @@ import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
 import com.fabricmanagement.common.infrastructure.web.PagedResponse;
 import com.fabricmanagement.common.infrastructure.web.exception.NotFoundException;
 import com.fabricmanagement.production.core.batch.domain.Batch;
-import com.fabricmanagement.production.core.batch.domain.ReservationStatus;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
-import com.fabricmanagement.production.core.batch.infra.repository.BatchReservationRepository;
+import com.fabricmanagement.production.core.stockunit.app.StockRefusals;
 import com.fabricmanagement.production.core.stockunit.app.StockUnitService;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnit;
-import com.fabricmanagement.production.core.stockunit.domain.StockUnitStatus;
 import com.fabricmanagement.production.core.stockunit.infra.repository.StockUnitRepository;
 import com.fabricmanagement.production.core.workorder.domain.WorkOrder;
 import com.fabricmanagement.production.core.workorder.domain.WorkOrderConsumption;
 import com.fabricmanagement.production.core.workorder.domain.WorkOrderStatus;
 import com.fabricmanagement.production.core.workorder.domain.event.WorkOrderStockConsumedEvent;
-import com.fabricmanagement.production.core.workorder.domain.exception.WorkOrderDomainException;
 import com.fabricmanagement.production.core.workorder.dto.WorkOrderConsumptionResponse;
 import com.fabricmanagement.production.core.workorder.dto.WorkOrderConsumptionSummaryResponse;
 import com.fabricmanagement.production.core.workorder.infra.repository.WorkOrderConsumptionRepository;
@@ -44,72 +41,90 @@ public class WorkOrderConsumptionService {
   private final StockUnitService stockUnitService;
   private final StockUnitRepository stockUnitRepository;
   private final BatchRepository batchRepository;
-  private final BatchReservationRepository batchReservationRepository;
   private final DomainEventPublisher domainEventPublisher;
+  private final WorkOrderUnitReservationService unitReservations;
+  private final StockRefusals refusals;
 
   /**
-   * Records a new StockUnit consumption against a WorkOrder.
-   *
-   * <p>Delegates the physical inventory update (and its cascading batch update) entirely to {@link
-   * StockUnitService}, ensuring atomicity and preventing double-counting.
+   * Records a draw from a stock unit for a work order, resolving the unit's exact link when the
+   * caller names no reservation.
    */
   @Transactional
   public WorkOrderConsumptionResponse consumeFromStockUnit(
       UUID workOrderId, UUID stockUnitId, BigDecimal amount) {
+    return consumeFromStockUnit(workOrderId, stockUnitId, amount, null);
+  }
+
+  /**
+   * A draw that is only valid against stock this work order holds: the entry behind {@code POST
+   * /stock-units/{id}/consume-reserved}. It runs every check of {@link #consumeFromStockUnit} and
+   * records the same consumption; a unit the order does not hold is refused and nothing is drawn.
+   */
+  @Transactional
+  public WorkOrderConsumptionResponse consumeHeldStockUnit(
+      UUID workOrderId, UUID stockUnitId, BigDecimal amount) {
+    WorkOrderConsumptionResponse response =
+        consumeFromStockUnit(workOrderId, stockUnitId, amount, null);
+    if (response.reservationId() == null) {
+      // The draw came from stock nobody holds; that is the direct path, not this one. Throwing
+      // rolls the whole draw back.
+      throw new com.fabricmanagement.production.core.stockunit.domain.exception
+          .StockUnitHeldException();
+    }
+    return response;
+  }
+
+  /**
+   * Records a draw from a stock unit for a work order (QC-STOP-1 B3; EXE-D-002).
+   *
+   * <p>The order must be in progress and executable at this moment: both are checked on every draw,
+   * under the sales-line and work-order locks. The unit, its link, the reservation, the lot counter
+   * and this consumption record change together in one transaction, through {@link
+   * StockUnitService#drawForWorkOrder}; a refusal leaves all of them as they were.
+   *
+   * @param reservationId the reservation selected for a reserved draw, or null
+   */
+  @Transactional
+  public WorkOrderConsumptionResponse consumeFromStockUnit(
+      UUID workOrderId, UUID stockUnitId, BigDecimal amount, UUID reservationId) {
 
     UUID tenantId = TenantContext.requireTenantId();
     UUID actorId = TenantContext.getCurrentUserId();
 
-    // 1. Verify WorkOrder
+    // 1. The work order: held or re-planned work refuses, then the row lock and a fresh read, so
+    // a completion or cancellation that commits first is seen here.
     WorkOrder workOrder = loadWorkOrder(workOrderId, tenantId);
     executionGuard.requireExecutable(workOrder);
+    unitReservations.lockWorkOrder(workOrder);
     if (workOrder.getStatus() != WorkOrderStatus.IN_PROGRESS) {
-      throw new WorkOrderDomainException(
-          String.format(
-              "WorkOrder %s is not IN_PROGRESS (status=%s). Cannot consume.",
-              workOrder.getWorkOrderNumber(), workOrder.getStatus()));
+      throw refusals.workOrderNotInProgress(workOrder.getWorkOrderNumber());
     }
 
-    // 2. Fetch StockUnit and Batch (read-only) for denormalization
+    // 2. The unit and its lot, for the consumption record
     StockUnit stockUnit = loadStockUnit(stockUnitId, tenantId);
     Batch batch = loadBatch(stockUnit.getBatchId(), tenantId);
 
-    // 3. Perform consumption via StockUnitService
-    // Handles validation, status transitions, event publishing, and Batch sync reliably
-    if (stockUnit.getStatus() == StockUnitStatus.RESERVED) {
-      stockUnitService.consumeReserved(stockUnitId, amount, workOrderId);
-
-      // Keep logical BatchReservation in sync with physical consumption
-      batchReservationRepository
-          .findFirstByTenantIdAndBatchIdAndReferenceIdAndStatusInAndIsActiveTrue(
-              tenantId,
-              batch.getId(),
-              workOrderId,
-              java.util.Set.of(ReservationStatus.ACTIVE, ReservationStatus.PARTIALLY_CONSUMED))
-          .ifPresent(
-              reservation -> {
-                reservation.consume(amount);
-                batchReservationRepository.save(reservation);
-              });
-    } else {
-      stockUnitService.consume(stockUnitId, amount);
-    }
+    // 3. The draw: against the exact link when this order holds the unit, otherwise from stock
+    // that nobody holds. Ownership is decided under the lot lock, never by the unit's status.
+    StockUnitService.WorkOrderDraw draw =
+        stockUnitService.drawForWorkOrder(stockUnitId, amount, workOrderId, reservationId);
 
     // 4. Record consumption trace
     WorkOrderConsumption consumption =
         WorkOrderConsumption.record(
-            tenantId,
-            workOrderId,
-            stockUnitId,
-            stockUnit.getBatchId(),
-            stockUnit.getBarcode(),
-            batch.getBatchCode(),
-            stockUnit.getProductType(),
-            batch.getProductId(),
-            amount,
-            stockUnit.getUnit(), // Usually matches workOrder unit, but SU owns physical unit
-            stockUnit.getQualityGradeId(),
-            actorId);
+                tenantId,
+                workOrderId,
+                stockUnitId,
+                stockUnit.getBatchId(),
+                stockUnit.getBarcode(),
+                batch.getBatchCode(),
+                stockUnit.getProductType(),
+                batch.getProductId(),
+                amount,
+                stockUnit.getUnit(), // Usually matches workOrder unit, but SU owns physical unit
+                stockUnit.getQualityGradeId(),
+                actorId)
+            .againstReservation(draw.reservationId());
 
     WorkOrderConsumption saved = workOrderConsumptionRepository.save(consumption);
 
@@ -124,13 +139,14 @@ public class WorkOrderConsumptionService {
             stockUnit.getUnit()));
 
     log.info(
-        "Recorded WO {} consumption of {} {} from SU {}",
+        "Recorded WO {} consumption of {} {} from SU {} (reservation={})",
         workOrder.getWorkOrderNumber(),
         amount,
         stockUnit.getUnit(),
-        stockUnit.getBarcode());
+        stockUnit.getBarcode(),
+        draw.reservationId());
 
-    return WorkOrderConsumptionResponse.from(saved);
+    return WorkOrderConsumptionResponse.from(saved, draw.remainingQuantity(), draw.remainingUnit());
   }
 
   @Transactional(readOnly = true)

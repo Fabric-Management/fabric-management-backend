@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -52,6 +53,12 @@ class QualityDecisionServiceTest {
   @Mock private StockUnitRepository stockUnitRepository;
   @Mock private QualityDecisionRepository decisionRepository;
   @Mock private QualityDecisionUnitRepository decisionUnitRepository;
+  @Mock private com.fabricmanagement.production.core.stockunit.api.StockUnitOwnershipPort ownership;
+
+  @Mock
+  private com.fabricmanagement.production.quality.withdrawal.app.QualityWithdrawalService
+      withdrawals;
+
   @InjectMocks private QualityDecisionService service;
 
   @BeforeEach
@@ -227,10 +234,56 @@ class QualityDecisionServiceTest {
   }
 
   @Test
-  void unresolvedBatchReservationStillBlocksSelectedUnitDecision() {
+  void selectedUnitsDecisionOnAReservedLotWithdrawsBeforeTheBulkDispositionUpdate() {
+    // ADR-0011 Amendment 3 §B: a reservation no longer blocks a selected-units decision.
+    Batch batch = batch(BatchStatus.RESERVED);
+    batch.setReservedQuantity(new BigDecimal("250.000"));
+    StockUnit selected = unit("BALE-RESERVED");
+    UUID selectedId = selected.getId();
+    when(batchRepository.findByIdAndTenantIdForUpdate(BATCH_ID, TENANT_ID))
+        .thenReturn(Optional.of(batch));
+    when(stockUnitRepository.lockSelectedDecisionPopulation(
+            eq(TENANT_ID), eq(BATCH_ID), eq(Set.of(selectedId)), anyCollection()))
+        .thenReturn(List.of(selected));
+    when(decisionRepository.findMaxSeq(TENANT_ID, BATCH_ID)).thenReturn(0L);
+    when(stockUnitRepository.applyQualityDisposition(
+            eq(TENANT_ID),
+            eq(BATCH_ID),
+            eq(List.of(selectedId)),
+            anyCollection(),
+            eq(QualityDisposition.QUARANTINED)))
+        .thenReturn(1);
+
+    service.recordDecision(
+        TrustedDecisionContext.manual(ACTOR_ID),
+        new QualityDecisionCommand(
+            BATCH_ID,
+            QualityDecisionScope.SELECTED_UNITS,
+            QualityDecisionOutcome.QUARANTINED,
+            QualityReasonCode.AWAITING_LAB,
+            null,
+            Set.of(selectedId),
+            null));
+
+    var ordered = inOrder(ownership, batchRepository, withdrawals, stockUnitRepository);
+    ordered.verify(ownership).lockLots(List.of(BATCH_ID));
+    ordered.verify(batchRepository).findByIdAndTenantIdForUpdate(BATCH_ID, TENANT_ID);
+    ordered
+        .verify(withdrawals)
+        .withdraw(eq(TENANT_ID), any(QualityDecision.class), eq(batch), eq(List.of(selected)));
+    ordered
+        .verify(stockUnitRepository)
+        .applyQualityDisposition(
+            any(), any(), anyCollection(), anyCollection(), eq(QualityDisposition.QUARANTINED));
+    // The quality projection never overwrites a lot that still holds a reservation.
+    assertThat(batch.getStatus()).isEqualTo(BatchStatus.RESERVED);
+    verify(stockUnitRepository, never()).countQualityDispositions(any(), any());
+  }
+
+  @Test
+  void fullLotDecisionStaysRefusedWhileTheLotHoldsAReservation() {
     Batch batch = batch(BatchStatus.AVAILABLE);
     batch.setReservedQuantity(BigDecimal.ONE);
-    UUID selectedId = UUID.randomUUID();
     when(batchRepository.findByIdAndTenantIdForUpdate(BATCH_ID, TENANT_ID))
         .thenReturn(Optional.of(batch));
 
@@ -240,17 +293,17 @@ class QualityDecisionServiceTest {
                     TrustedDecisionContext.manual(ACTOR_ID),
                     new QualityDecisionCommand(
                         BATCH_ID,
-                        QualityDecisionScope.SELECTED_UNITS,
-                        QualityDecisionOutcome.RELEASED,
+                        QualityDecisionScope.FULL_LOT,
+                        QualityDecisionOutcome.QUARANTINED,
+                        QualityReasonCode.AWAITING_LAB,
                         null,
-                        null,
-                        Set.of(selectedId),
+                        Set.of(),
                         null)))
         .isInstanceOf(QualityDecisionException.class)
         .hasMessageContaining("AVAILABLE");
 
-    verify(stockUnitRepository, never())
-        .lockSelectedDecisionPopulation(any(), any(), anyCollection(), anyCollection());
+    verify(stockUnitRepository, never()).lockDecisionPopulation(any(), any(), anyCollection());
+    verify(withdrawals, never()).withdraw(any(), any(), any(), any());
   }
 
   @Test

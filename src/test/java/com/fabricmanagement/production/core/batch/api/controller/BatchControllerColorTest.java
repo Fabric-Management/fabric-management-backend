@@ -44,6 +44,11 @@ class BatchControllerColorTest {
   @MockitoBean private BatchOperationsService batchOperationsService;
   @MockitoBean private BatchCertificationService batchCertificationService;
   @MockitoBean private BatchAttributeService batchAttributeService;
+
+  @MockitoBean
+  private com.fabricmanagement.production.core.workorder.app.WorkOrderMaterialQueryService
+      workOrderMaterialQueryService;
+
   @MockitoBean private com.fabricmanagement.platform.auth.app.JwtService jwtService;
 
   @MockitoBean

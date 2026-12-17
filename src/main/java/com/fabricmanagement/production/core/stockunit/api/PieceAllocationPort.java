@@ -62,6 +62,11 @@ public interface PieceAllocationPort {
     }
   }
 
+  /**
+   * An active allocation. {@code qualityBlocked} marks a roll that quality stopped while its cut
+   * was physically recorded (QC-STOP-1 D2): it still belongs to the line, so no other order can
+   * take it and the cut can be verified, but it is not stock the line can deliver.
+   */
   record PieceAllocationView(
       UUID allocationId,
       UUID stockUnitId,
@@ -69,7 +74,21 @@ public interface PieceAllocationPort {
       UUID salesOrderLineId,
       BigDecimal quantity,
       String unit,
-      Instant allocatedAt) {}
+      Instant allocatedAt,
+      boolean qualityBlocked) {
+
+    public PieceAllocationView(
+        UUID allocationId,
+        UUID stockUnitId,
+        UUID batchId,
+        UUID salesOrderLineId,
+        BigDecimal quantity,
+        String unit,
+        Instant allocatedAt) {
+      this(
+          allocationId, stockUnitId, batchId, salesOrderLineId, quantity, unit, allocatedAt, false);
+    }
+  }
 
   /** Failure codes; the sales side maps them to its own error codes. */
   final class Failures {

@@ -163,6 +163,8 @@ tags:
   name: Supplier Quote
 - description: FX Exposure summary operations
   name: Finance - FX Exposure
+- description: "Stock a quality decision released from a reservation, and its replacement"
+  name: Quality Withdrawals
 - description: Dashboard widget metrikleri
   name: FlowBoard — Dashboard
 - description: Work Order operations
@@ -281,6 +283,9 @@ tags:
   name: FlowBoard — Dashboard
 - description: Tenant-specific quality grading system management
   name: QualityGrade
+- description: "Stock whose owner cannot be read from an exact unit link, and its\
+    \ release"
+  name: Stock Ownership Reconciliation
 - description: Auth operations
   name: Auth
 - description: User Work Location operations
@@ -28870,6 +28875,7 @@ paths:
           - CUSTOMER_OWNERSHIP_TRIAGE_OPENED
           - CUSTOMER_OWNERSHIP_TRIAGE_AGED
           - WORK_ORDER_APPROVED
+          - STOCK_UNIT_WITHDRAWN_BY_QUALITY
           - BATCH_QC_FAILED
           - BATCH_QC_PENDING
           - BATCH_CONCESSION_REVIEW
@@ -33386,9 +33392,116 @@ paths:
       summary: Assign or clear a batch color
       tags:
       - Batch
+  /api/v1/production/batches/{id}/consumable-stock-units:
+    get:
+      description: "Released units of the lot that no work order or sales order holds.\
+        \ A unit an active owner holds, partly used or not, is never listed here:\
+        \ it appears under its own reservation."
+      operationId: listDirectlyConsumableStockUnits
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: Part of a barcode
+        in: query
+        name: search
+        required: false
+        schema:
+          type: string
+      - description: Zero-based page index (0..N)
+        in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          default: 0
+          minimum: 0
+      - description: The size of the page to be returned
+        in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          default: 20
+          minimum: 1
+      - description: "Sorting criteria in the format: property,(asc|desc). Default\
+          \ sort order is ascending. Multiple sort criteria are supported."
+        in: query
+        name: sort
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseLotStockUnitChoices"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: List the units of a lot that can be drawn without a reservation
+      tags:
+      - Batch
   /api/v1/production/batches/{id}/consume:
     post:
-      description: Directly consumes a quantity from the batch (bypassing reservation).
+      description: "Consumes a quantity of a lot that has no stock units, from a reservation\
+        \ or from available stock. A lot with stock units is refused with BATCH_TRACKED_BY_UNIT\
+        \ (409) in both forms: a draw names the unit, through POST /work-orders/{id}/consume-stock-unit."
       operationId: consume_1
       parameters:
       - in: path
@@ -33543,6 +33656,112 @@ paths:
       summary: Override Batch Status
       tags:
       - Batch
+  /api/v1/production/batches/{id}/reservable-stock-units:
+    get:
+      description: "Released units of the lot that nobody holds: whole units and,\
+        \ for fibre, partly used bales. Searched by barcode; paged. The capability\
+        \ says why the lot cannot be reserved now. The command applies the same rules\
+        \ again when it runs."
+      operationId: listReservableStockUnits
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - description: Part of a barcode
+        in: query
+        name: search
+        required: false
+        schema:
+          type: string
+      - description: Zero-based page index (0..N)
+        in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          default: 0
+          minimum: 0
+      - description: The size of the page to be returned
+        in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          default: 20
+          minimum: 1
+      - description: "Sorting criteria in the format: property,(asc|desc). Default\
+          \ sort order is ascending. Multiple sort criteria are supported."
+        in: query
+        name: sort
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseLotStockUnitChoices"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: List the units of a lot a work order can reserve
+      tags:
+      - Batch
   /api/v1/production/batches/{id}/reservations:
     get:
       description: Retrieves all active reservations for a batch.
@@ -33617,8 +33836,10 @@ paths:
       - Batch
   /api/v1/production/batches/{id}/reservations/{reservationId}:
     delete:
-      description: "Releases a previously made reservation, returning the quantity\
-        \ to available."
+      description: Releases a reservation and returns what it still holds to available
+        stock. Units linked to it come back with their current quantity and quality
+        disposition; recorded draws stay. A reservation that carries a sales order's
+        allocated rolls is refused with RESERVATION_OWNED_BY_SALES_ORDER (409).
       operationId: releaseReservation_2
       parameters:
       - in: path
@@ -33696,7 +33917,9 @@ paths:
       - Batch
   /api/v1/production/batches/{id}/reservations/{reservationId}/complete:
     post:
-      description: Marks a reservation as complete (consumed).
+      description: Closes a reservation as fulfilled. Only its remainder returns to
+        available stock; recorded draws stay. A reservation that carries a sales order's
+        allocated rolls is refused with RESERVATION_OWNED_BY_SALES_ORDER (409).
       operationId: completeReservation
       parameters:
       - in: path
@@ -33774,8 +33997,9 @@ paths:
       - Batch
   /api/v1/production/batches/{id}/reserve:
     post:
-      description: Reserves a specific quantity of a batch for a sales order or work
-        order.
+      description: "Reserves a quantity of a lot that has no stock units. A lot with\
+        \ stock units is refused with BATCH_TRACKED_BY_UNIT (409): reserve its units\
+        \ for a work order through POST /work-orders/{id}/stock-unit-reservations."
       operationId: reserve_1
       parameters:
       - in: path
@@ -34460,6 +34684,86 @@ paths:
                 $ref: "#/components/schemas/ApiProblemDetail"
           description: Internal Server Error
       summary: Record Batch Waste
+      tags:
+      - Batch
+  /api/v1/production/batches/{id}/work-order-reservations:
+    get:
+      description: "Each reservation with the exact units it holds, what was reserved\
+        \ and drawn, and what remains. A partly used unit stays under the reservation\
+        \ that holds it. Optionally limited to one work order."
+      operationId: listLotWorkOrderReservations
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: query
+        name: workOrderId
+        required: false
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseListWorkOrderStockReservation"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: List the open work-order reservations of a lot
       tags:
       - Batch
   /api/v1/production/color-partner-refs/forward:
@@ -42441,6 +42745,505 @@ paths:
       summary: Update a quality grade (code and productType are immutable)
       tags:
       - QualityGrade
+  /api/v1/production/quality-withdrawals:
+    get:
+      description: Newest first; covered and closed withdrawals are included.
+      operationId: listQualityWithdrawals
+      parameters:
+      - in: query
+        name: workOrderId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseListQualityWithdrawal"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: List the quality withdrawals of a work order
+      tags:
+      - Quality Withdrawals
+  /api/v1/production/quality-withdrawals/by-decision/{qualityDecisionId}:
+    get:
+      description: "One entry per reservation the decision released stock from; empty\
+        \ when the decision touched no reserved unit. For the quality screen: it needs\
+        \ quality:read, not a stock permission."
+      operationId: listQualityWithdrawalsOfDecision
+      parameters:
+      - in: path
+        name: qualityDecisionId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseListQualityWithdrawal"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: List what a quality decision withdrew
+      tags:
+      - Quality Withdrawals
+  /api/v1/production/quality-withdrawals/routing:
+    get:
+      description: "UNRESOLVED: nobody qualified to be told; PENDING: not routed yet.\
+        \ The withdrawal itself is in force either way."
+      operationId: listQualityWithdrawalsByRouting
+      parameters:
+      - in: query
+        name: status
+        required: false
+        schema:
+          type: string
+          default: UNRESOLVED
+          enum:
+          - PENDING
+          - DELIVERED
+          - UNRESOLVED
+      - description: Zero-based page index (0..N)
+        in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          default: 0
+          minimum: 0
+      - description: The size of the page to be returned
+        in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          default: 20
+          minimum: 1
+      - description: "Sorting criteria in the format: property,(asc|desc). Default\
+          \ sort order is ascending. Multiple sort criteria are supported."
+        in: query
+        name: sort
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponsePagedResponseQualityWithdrawal"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: List withdrawals by the state of their notice
+      tags:
+      - Quality Withdrawals
+  /api/v1/production/quality-withdrawals/{withdrawalId}:
+    get:
+      description: "Resolves a withdrawal to its order, source lot, withdrawn units,\
+        \ replacements and the outstanding and excess quantities. The reference of\
+        \ a STOCK_UNIT_WITHDRAWN_BY_QUALITY notice opens here, also after a reload\
+        \ and after the original reservation has closed. 404 when the withdrawal is\
+        \ not in the caller's tenant."
+      operationId: getQualityWithdrawal
+      parameters:
+      - in: path
+        name: withdrawalId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseQualityWithdrawal"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: Get a quality withdrawal
+      tags:
+      - Quality Withdrawals
+  /api/v1/production/quality-withdrawals/{withdrawalId}/replacements:
+    post:
+      description: "Reserves whole units of the withdrawal's lot for the withdrawal's\
+        \ work order and records them as its replacement; all units or none. The request:\
+        \ STOCK_UNIT_SELECTION_EMPTY and STOCK_UNIT_DUPLICATE_SELECTION (422). The\
+        \ context: QUALITY_WITHDRAWAL_ORDER_MISMATCH and QUALITY_WITHDRAWAL_LOT_MISMATCH\
+        \ (409) for another order or lot; QUALITY_WITHDRAWAL_NOT_REPLACEABLE (409)\
+        \ when nothing is outstanding or the withdrawal belongs to a sales order;\
+        \ QUALITY_WITHDRAWAL_REQUEST_KEY_REUSED (409) for a used key with another\
+        \ selection; the work order and lot refusals of the unit reservation (WORK_ORDER_NOT_RESERVABLE,\
+        \ WORK_ORDER_HOLD_ACTIVE, WORK_ORDER_HOLD_PRODUCT_CHANGED, BATCH_CERTIFICATION_EXPIRED:\
+        \ 409; BATCH_NOT_CONSUMABLE, STOCK_UNIT_MEASURE_UNRESOLVED: 422). The same\
+        \ requestKey with the same units returns the first result, even though those\
+        \ units are now held by it. Then every submitted unit is judged under the\
+        \ locks: if any is refused, nothing is reserved or recorded and the answer\
+        \ is 409 STOCK_UNIT_SELECTION_INVALID with invalidStockUnits, as for the work-order\
+        \ reservation (STOCK_UNIT_NOT_IN_LOT without a barcode for any identifier\
+        \ that is not a unit of the lot)."
+      operationId: replaceWithdrawnStock
+      parameters:
+      - in: path
+        name: withdrawalId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReplaceWithdrawnStockRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseQualityWithdrawal"
+          description: The withdrawal with its replacement recorded
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: "#/components/schemas/StockUnitSelectionProblem"
+                - $ref: "#/components/schemas/QualityWithdrawalReplacementConflictProblem"
+            application/problem+json:
+              schema:
+                oneOf:
+                - $ref: "#/components/schemas/StockUnitSelectionProblem"
+                - $ref: "#/components/schemas/QualityWithdrawalReplacementConflictProblem"
+          description: "STOCK_UNIT_SELECTION_INVALID with invalidStockUnits when submitted\
+            \ units are refused; otherwise a refusal of the order, the lot or the\
+            \ write with its own code and no units. Narrow by code."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: Reserve replacement units from the source lot
+      tags:
+      - Quality Withdrawals
+  /api/v1/production/quality-withdrawals/{withdrawalId}/routing:
+    post:
+      description: "Recovery for an UNRESOLVED notice: after an assignment or permission\
+        \ was corrected, the recipient is resolved afresh and the notice delivered."
+      operationId: routeQualityWithdrawalNotice
+      parameters:
+      - in: path
+        name: withdrawalId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseQualityWithdrawal"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: Route a withdrawal's notice again
+      tags:
+      - Quality Withdrawals
   /api/v1/production/quality/batches/{batchId}/decisions:
     get:
       operationId: listQualityDecisionHistory
@@ -45595,6 +46398,242 @@ paths:
       summary: Hold complete sources atomically and evaluate the explicit exact cut
       tags:
       - Stock cut plans
+  /api/v1/production/stock-ownership-reconciliation:
+    get:
+      description: "Open quantity reservations on lots tracked by unit, units marked\
+        \ reserved that nobody holds, and lots whose reserved counter disagrees with\
+        \ their reservations. Reading changes nothing."
+      operationId: getStockOwnershipReconciliationReport
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseStockOwnershipReconciliationReport"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: Report stock with unresolved ownership
+      tags:
+      - Stock Ownership Reconciliation
+  /api/v1/production/stock-ownership-reconciliation/batches/{batchId}/reservations/{reservationId}/release:
+    post:
+      description: "After the physical stock was checked: returns the reservation's\
+        \ remainder to the lot and records who released it and why. Consumption already\
+        \ recorded stays. The verified units are then reserved through the ordinary\
+        \ unit reservation. STOCK_RECONCILIATION_NOT_APPLICABLE (409) when the reservation\
+        \ is closed, has unit links, or its lot is not tracked by unit."
+      operationId: releaseUnlinkedStockReservation
+      parameters:
+      - in: path
+        name: batchId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: path
+        name: reservationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReconcileStockOwnershipRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseStockOwnershipReconciliationEntry"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: Release an old quantity reservation that names no unit
+      tags:
+      - Stock Ownership Reconciliation
+  /api/v1/production/stock-ownership-reconciliation/stock-units/{stockUnitId}/release:
+    post:
+      description: "After the physical stock was checked: returns the unit to stock\
+        \ with its current quantity and quality disposition, and records who released\
+        \ it and why. STOCK_RECONCILIATION_NOT_APPLICABLE (409) when the unit is not\
+        \ reserved or an active owner holds it."
+      operationId: releaseOwnerlessStockUnit
+      parameters:
+      - in: path
+        name: stockUnitId
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReconcileStockOwnershipRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseStockOwnershipReconciliationEntry"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: Release a unit marked reserved that nobody holds
+      tags:
+      - Stock Ownership Reconciliation
   /api/v1/production/stock-units:
     post:
       operationId: create
@@ -45884,6 +46923,12 @@ paths:
       - StockUnit
   /api/v1/production/stock-units/{id}/consume:
     post:
+      description: "The direct draw from stock nobody holds. A unit that a work order\
+        \ or a sales order holds is refused with STOCK_HELD_BY_ANOTHER_OWNER (409),\
+        \ also when it is partly used; a unit quality has not released is refused\
+        \ with STOCK_UNIT_NOT_RELEASED (422). A draw for production is recorded against\
+        \ its work order through POST /work-orders/{id}/consume-stock-unit instead\
+        \ (EXE-D-007)."
       operationId: consume
       parameters:
       - in: path
@@ -45961,6 +47006,10 @@ paths:
       - StockUnit
   /api/v1/production/stock-units/{id}/consume-reserved:
     post:
+      description: "Same rules and the same consumption record as POST /work-orders/{id}/consume-stock-unit:\
+        \ the order must be in progress and not held, and must hold the unit through\
+        \ an exact reservation. The unit stays held after a partial draw. A unit the\
+        \ order does not hold is refused with STOCK_HELD_BY_ANOTHER_OWNER (409)."
       operationId: consumeReserved
       parameters:
       - in: path
@@ -46033,7 +47082,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiProblemDetail"
           description: Internal Server Error
-      summary: Atomically release reservation and consume from a RESERVED StockUnit
+      summary: Draw from a StockUnit that the work order holds
       tags:
       - StockUnit
   /api/v1/production/stock-units/{id}/dispose:
@@ -46579,6 +47628,10 @@ paths:
       - StockUnit
   /api/v1/production/stock-units/{id}/release-reserve:
     post:
+      description: "Only for a unit marked reserved that no work order or sales order\
+        \ holds (a record from before unit ownership). A unit an active owner holds\
+        \ is refused with STOCK_HELD_BY_ANOTHER_OWNER (409): its owner releases it.\
+        \ The audited form of this release is under /stock-ownership-reconciliation."
       operationId: releaseReservation
       parameters:
       - in: path
@@ -46645,11 +47698,14 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiProblemDetail"
           description: Internal Server Error
-      summary: Release a StockUnit reservation
+      summary: Release a StockUnit that is reserved without an owner
       tags:
       - StockUnit
   /api/v1/production/stock-units/{id}/reserve:
     post:
+      description: "Always refused with STOCK_UNIT_RESERVATION_OWNER_REQUIRED (409).\
+        \ A unit is reserved for a named work order through POST /work-orders/{id}/stock-unit-reservations,\
+        \ or allocated to a sales order line by sales."
       operationId: reserve
       parameters:
       - in: path
@@ -46716,7 +47772,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiProblemDetail"
           description: Internal Server Error
-      summary: Reserve a StockUnit
+      summary: "Reserve a StockUnit (refused: a reservation needs an owner)"
       tags:
       - StockUnit
   /api/v1/production/stock-units/{id}/reverse-consumption:
@@ -47874,6 +48930,105 @@ paths:
       summary: Production dashboard summary
       tags:
       - Work Order
+  /api/v1/production/work-orders/reservation-candidates:
+    get:
+      description: "Sent and in-progress work orders that are not held, newest first,\
+        \ searched by work order number or product code. consumptionAllowed tells\
+        \ whether the order can also draw now (in progress only)."
+      operationId: listWorkOrderReservationCandidates
+      parameters:
+      - description: Part of a work order number or product code
+        in: query
+        name: search
+        required: false
+        schema:
+          type: string
+      - description: Zero-based page index (0..N)
+        in: query
+        name: page
+        required: false
+        schema:
+          type: integer
+          default: 0
+          minimum: 0
+      - description: The size of the page to be returned
+        in: query
+        name: size
+        required: false
+        schema:
+          type: integer
+          default: 20
+          minimum: 1
+      - description: "Sorting criteria in the format: property,(asc|desc). Default\
+          \ sort order is ascending. Multiple sort criteria are supported."
+        in: query
+        name: sort
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponsePagedResponseWorkOrderReservationCandidate"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: List work orders that can take a stock reservation
+      tags:
+      - Work Order
   /api/v1/production/work-orders/{id}:
     get:
       operationId: getWorkOrder
@@ -48016,7 +49171,19 @@ paths:
       - Work Order
   /api/v1/production/work-orders/{id}/consume-stock-unit:
     post:
-      operationId: consumeStockUnit
+      description: "The order must be in progress and not held: WORK_ORDER_NOT_IN_PROGRESS\
+        \ (409) otherwise. When this order holds the unit the draw runs against that\
+        \ exact reservation and the response names it with the unit's remaining quantity;\
+        \ pass reservationId to state which reservation was selected, and a different\
+        \ one is refused with STOCK_UNIT_RESERVATION_MISMATCH (409). A unit another\
+        \ work order or a sales order holds is refused with STOCK_HELD_BY_ANOTHER_OWNER\
+        \ (409); a reserved unit with no owner on record with STOCK_UNIT_OWNERSHIP_UNRESOLVED\
+        \ (409). A unit that quality has not released is refused with STOCK_UNIT_NOT_RELEASED\
+        \ (422). Without reservationId a unit nobody holds is drawn for this order\
+        \ and recorded against it; a refused draw never falls back to another reservation\
+        \ or to a draw outside the order (EXE-D-007). A reserved fabric roll is drawn\
+        \ as its whole remaining length: STOCK_UNIT_DRAW_MEASURE_UNSUPPORTED (422)."
+      operationId: consumeStockUnitForWorkOrder
       parameters:
       - in: path
         name: id
@@ -48088,6 +49255,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiProblemDetail"
           description: Internal Server Error
+      summary: Draw from a stock unit for a work order
       tags:
       - Work Order
   /api/v1/production/work-orders/{id}/consumption-summary:
@@ -48977,6 +50145,179 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiProblemDetail"
           description: Internal Server Error
+      tags:
+      - Work Order
+  /api/v1/production/work-orders/{id}/stock-unit-reservations:
+    get:
+      description: "Across lots, each with the exact units it holds and the remaining\
+        \ quantity. A reservation that a quality decision emptied is no longer listed;\
+        \ its withdrawal stays readable under /quality-withdrawals."
+      operationId: listWorkOrderStockUnitReservations
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "200":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseListWorkOrderStockReservation"
+          description: OK
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Conflict
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: List the open stock reservations of a work order
+      tags:
+      - Work Order
+    post:
+      description: "Creates one reservation with one exact link per unit; all units\
+        \ or none. The request: STOCK_UNIT_SELECTION_EMPTY and STOCK_UNIT_DUPLICATE_SELECTION\
+        \ (422). The order and the lot: WORK_ORDER_NOT_RESERVABLE unless the order\
+        \ is sent or in progress, WORK_ORDER_HOLD_ACTIVE, WORK_ORDER_HOLD_PRODUCT_CHANGED\
+        \ and BATCH_CERTIFICATION_EXPIRED (409); BATCH_NOT_CONSUMABLE and STOCK_UNIT_MEASURE_UNRESOLVED\
+        \ (422) for a lot whose status or measure forbids it. Then every submitted\
+        \ unit is judged under the locks: if any is refused, nothing is reserved and\
+        \ the answer is 409 STOCK_UNIT_SELECTION_INVALID with invalidStockUnits, each\
+        \ refused unit once in the order submitted with its reasonCode (STOCK_HELD_BY_ANOTHER_OWNER,\
+        \ also for a unit taken after the picker was loaded; STOCK_UNIT_NOT_RELEASED;\
+        \ STOCK_UNIT_NOT_RESERVABLE; STOCK_UNIT_MEASURE_UNRESOLVED; STOCK_MOVEMENT_PRECISION_UNSUPPORTED).\
+        \ An identifier that is not a unit of this lot, whether missing, inactive,\
+        \ of another lot or of another tenant, is answered only as STOCK_UNIT_NOT_IN_LOT\
+        \ without a barcode."
+      operationId: reserveStockUnitsForWorkOrder
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReserveWorkOrderStockUnitsRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ApiResponseWorkOrderStockReservation"
+          description: The reservation with its exact units
+        "400":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unauthorized
+        "403":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Forbidden
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: "#/components/schemas/StockUnitSelectionProblem"
+                - $ref: "#/components/schemas/WorkOrderStockReservationConflictProblem"
+            application/problem+json:
+              schema:
+                oneOf:
+                - $ref: "#/components/schemas/StockUnitSelectionProblem"
+                - $ref: "#/components/schemas/WorkOrderStockReservationConflictProblem"
+          description: "STOCK_UNIT_SELECTION_INVALID with invalidStockUnits when submitted\
+            \ units are refused; otherwise a refusal of the order, the lot or the\
+            \ write with its own code and no units. Narrow by code."
+        "422":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Unprocessable Entity
+        "429":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Too Many Requests
+        "500":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ApiProblemDetail"
+          description: Internal Server Error
+      summary: Reserve whole stock units of a lot for a work order
       tags:
       - Work Order
   /api/v1/production/yarns:
@@ -71615,6 +72956,26 @@ components:
           type: array
           items:
             type: string
+    ApiResponseListQualityWithdrawal:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/QualityWithdrawal"
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+        message:
+          type: string
+        success:
+          type: boolean
+        timestamp:
+          type: string
+          format: date-time
+        warnings:
+          type: array
+          items:
+            type: string
     ApiResponseListRecurringTaskTemplateDto:
       type: object
       properties:
@@ -72195,6 +73556,26 @@ components:
           type: array
           items:
             type: string
+    ApiResponseListWorkOrderStockReservation:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkOrderStockReservation"
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+        message:
+          type: string
+        success:
+          type: boolean
+        timestamp:
+          type: string
+          format: date-time
+        warnings:
+          type: array
+          items:
+            type: string
     ApiResponseLiveClosedDto:
       type: object
       description: "Standard ApiResponse envelope of the `closed` frame, on the frame's\
@@ -72381,6 +73762,24 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/LotFinishingStep"
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+        message:
+          type: string
+        success:
+          type: boolean
+        timestamp:
+          type: string
+          format: date-time
+        warnings:
+          type: array
+          items:
+            type: string
+    ApiResponseLotStockUnitChoices:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/LotStockUnitChoices"
         error:
           $ref: "#/components/schemas/ErrorDetail"
         message:
@@ -73540,6 +74939,24 @@ components:
           type: array
           items:
             type: string
+    ApiResponsePagedResponseQualityWithdrawal:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/PagedResponseQualityWithdrawal"
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+        message:
+          type: string
+        success:
+          type: boolean
+        timestamp:
+          type: string
+          format: date-time
+        warnings:
+          type: array
+          items:
+            type: string
     ApiResponsePagedResponseQuoteResponse:
       type: object
       properties:
@@ -73761,6 +75178,24 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/PagedResponseWorkOrderConsumptionResponse"
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+        message:
+          type: string
+        success:
+          type: boolean
+        timestamp:
+          type: string
+          format: date-time
+        warnings:
+          type: array
+          items:
+            type: string
+    ApiResponsePagedResponseWorkOrderReservationCandidate:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/PagedResponseWorkOrderReservationCandidate"
         error:
           $ref: "#/components/schemas/ErrorDetail"
         message:
@@ -74301,6 +75736,24 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/QualityGradeDto"
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+        message:
+          type: string
+        success:
+          type: boolean
+        timestamp:
+          type: string
+          format: date-time
+        warnings:
+          type: array
+          items:
+            type: string
+    ApiResponseQualityWithdrawal:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/QualityWithdrawal"
         error:
           $ref: "#/components/schemas/ErrorDetail"
         message:
@@ -74967,6 +76420,42 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/SplitBatchResponse"
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+        message:
+          type: string
+        success:
+          type: boolean
+        timestamp:
+          type: string
+          format: date-time
+        warnings:
+          type: array
+          items:
+            type: string
+    ApiResponseStockOwnershipReconciliationEntry:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/StockOwnershipReconciliationEntry"
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+        message:
+          type: string
+        success:
+          type: boolean
+        timestamp:
+          type: string
+          format: date-time
+        warnings:
+          type: array
+          items:
+            type: string
+    ApiResponseStockOwnershipReconciliationReport:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/StockOwnershipReconciliationReport"
         error:
           $ref: "#/components/schemas/ErrorDetail"
         message:
@@ -75722,6 +77211,24 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/WorkOrderResponse"
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+        message:
+          type: string
+        success:
+          type: boolean
+        timestamp:
+          type: string
+          format: date-time
+        warnings:
+          type: array
+          items:
+            type: string
+    ApiResponseWorkOrderStockReservation:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/WorkOrderStockReservation"
         error:
           $ref: "#/components/schemas/ErrorDetail"
         message:
@@ -76678,6 +78185,13 @@ components:
           type: string
           format: uuid
           description: Tenant ID
+        trackedByUnit:
+          type: boolean
+          description: "True when the lot has active stock units (bales, rolls). Such\
+            \ a lot moves only by unit: reserving or consuming a quantity of it is\
+            \ refused with BATCH_TRACKED_BY_UNIT, and the unit reservation and consumption\
+            \ reads apply. The same rule decides this flag in the list and in the\
+            \ detail"
         uid:
           type: string
           description: Human-readable unique identifier
@@ -76703,6 +78217,8 @@ components:
           $ref: "#/components/schemas/YarnAttributes"
           description: Detailed specifications for YARN batches. Null for other product
             types.
+      required:
+      - trackedByUnit
     BatchLineageDetailDto:
       type: object
       properties:
@@ -76807,6 +78323,8 @@ components:
         version:
           type: integer
           format: int64
+        withdrawnQuantity:
+          type: number
     BillToRelationship:
       type: string
       enum:
@@ -78183,13 +79701,28 @@ components:
       - stopNote
     ConsumeFromStockUnitRequest:
       type: object
+      description: A draw from one stock unit for a work order in progress
       properties:
         amount:
           type: number
+          description: "Amount to draw, in the stock unit's weight unit. At most its\
+            \ current weight"
+          example: 80.0
           exclusiveMinimum: 0
+        reservationId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "The reservation selected for a reserved draw. It must be this\
+            \ work order's reservation that holds the unit; a reservation released\
+            \ since it was selected is refused with STOCK_UNIT_RESERVATION_MISMATCH.\
+            \ Omit it for a draw from unreserved stock, or to let the server resolve\
+            \ the exact link of a unit this work order holds"
         stockUnitId:
           type: string
           format: uuid
+          description: The stock unit to draw from
       required:
       - amount
       - stockUnitId
@@ -83575,6 +85108,7 @@ components:
           - CUSTOMER_OWNERSHIP_TRIAGE_OPENED
           - CUSTOMER_OWNERSHIP_TRIAGE_AGED
           - WORK_ORDER_APPROVED
+          - STOCK_UNIT_WITHDRAWN_BY_QUALITY
           - BATCH_QC_FAILED
           - BATCH_QC_PENDING
           - BATCH_CONCESSION_REVIEW
@@ -89103,6 +90637,26 @@ components:
       - SPECIFICATION
       - CUSTOMER_REPLY
       - OTHER
+    InvalidStockUnit:
+      type: object
+      description: "A submitted stock unit that cannot be used, with its stable reason\
+        \ code"
+      properties:
+        barcode:
+          type: string
+          description: Barcode of a unit of the authorised lot; absent for STOCK_UNIT_NOT_IN_LOT
+        reasonCode:
+          type: string
+          description: "Stable reason, for example STOCK_HELD_BY_ANOTHER_OWNER, STOCK_UNIT_NOT_RELEASED,\
+            \ STOCK_UNIT_NOT_RESERVABLE, STOCK_UNIT_NOT_IN_LOT, STOCK_UNIT_MEASURE_UNRESOLVED\
+            \ or STOCK_MOVEMENT_PRECISION_UNSUPPORTED"
+        stockUnitId:
+          type: string
+          format: uuid
+          description: The identifier exactly as submitted
+      required:
+      - reasonCode
+      - stockUnitId
     InventoryBalanceDto:
       type: object
       properties:
@@ -90113,6 +91667,149 @@ components:
       - qualityGradeCode
       - qualityGradeId
       - qualityGradeName
+    LotReservationCounterMismatch:
+      type: object
+      description: "A lot whose reserved counter disagrees with its open reservations,\
+        \ or whose work-order reservations disagree with the units they hold. Reported\
+        \ for checking; nothing is corrected automatically"
+      properties:
+        batchCode:
+          type: string
+        batchId:
+          type: string
+          format: uuid
+        lotReservedQuantity:
+          type: number
+          description: "The lot's reserved counter, in the lot's unit"
+        openReservationQuantity:
+          type: number
+          description: "Sum of what the lot's open reservations still hold, in the\
+            \ lot's unit"
+        unit:
+          type: string
+          description: Unit of the two figures above
+        workOrderHeldUnitQuantity:
+          type: number
+          description: Sum of what the units linked to those reservations still hold
+        workOrderReservationQuantity:
+          type: number
+          description: Sum of what the lot's open work-order unit reservations still
+            hold
+        workOrderUnit:
+          type:
+          - string
+          - "null"
+          description: Unit of the two work-order figures
+      required:
+      - batchCode
+      - batchId
+      - lotReservedQuantity
+      - openReservationQuantity
+      - unit
+      - workOrderHeldUnitQuantity
+      - workOrderReservationQuantity
+    LotStockUnitChoice:
+      type: object
+      description: "A released stock unit of a lot that nobody holds, offered for\
+        \ reservation or for a direct draw"
+      properties:
+        barcode:
+          type: string
+          example: FB-24040-01
+        currentWeight:
+          type: number
+        id:
+          type: string
+          format: uuid
+        length:
+          type:
+          - number
+          - "null"
+        lengthUnit:
+          type:
+          - string
+          - "null"
+        packageType:
+          type: string
+          enum:
+          - BALE
+          - ROLL
+          - BOBBIN
+          - SACK
+          - CARTON
+          - DRUM
+          - BAG
+          - PALLET
+          - CONE
+          - HANK
+        partlyUsed:
+          type: boolean
+          description: True when part of the unit has already been used
+        quantity:
+          type:
+          - number
+          - "null"
+          description: "Current quantity in the lot's measure: remaining weight for\
+            \ fibre and yarn, measured length for fabric. A reservation takes all\
+            \ of it"
+        status:
+          type: string
+          enum:
+          - AVAILABLE
+          - PARTIAL
+          - RESERVED
+          - IN_TRANSIT
+          - ON_HOLD
+          - QUARANTINE
+          - DEPLETED
+          - DISPOSED
+        unit:
+          type:
+          - string
+          - "null"
+          description: Unit of quantity (KG or M)
+        weightUnit:
+          type: string
+      required:
+      - barcode
+      - currentWeight
+      - id
+      - packageType
+      - partlyUsed
+      - status
+      - weightUnit
+    LotStockUnitChoices:
+      type: object
+      description: A page of unit choices for a lot with the capability that governs
+        them
+      properties:
+        capability:
+          $ref: "#/components/schemas/StockCapability"
+          description: Whether the lot can be used this way now. When refused the
+            page is empty and the reason says why
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/LotStockUnitChoice"
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+      required:
+      - capability
+      - content
+      - page
+      - size
+      - totalElements
+      - totalPages
     MarginWarningDto:
       type: object
       properties:
@@ -90405,6 +92102,14 @@ components:
         readAt:
           type: string
           format: date-time
+        referenceDetailId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: "Second identifier of a reference that needs two to open. For\
+            \ referenceType WORK_ORDER_WITHDRAWAL, referenceId is the work order and\
+            \ this is the quality withdrawal. Null for every other reference type"
         referenceId:
           type: string
           format: uuid
@@ -93384,6 +95089,57 @@ components:
           minLength: 10
       required:
       - reason
+    OwnerlessReservedStockUnit:
+      type: object
+      description: A stock unit marked reserved that no work order or sales order
+        holds
+      properties:
+        barcode:
+          type: string
+        batchCode:
+          type: string
+        batchId:
+          type: string
+          format: uuid
+        currentWeight:
+          type:
+          - number
+          - "null"
+        length:
+          type:
+          - number
+          - "null"
+        lengthUnit:
+          type:
+          - string
+          - "null"
+        packageType:
+          type:
+          - string
+          - "null"
+          enum:
+          - BALE
+          - ROLL
+          - BOBBIN
+          - SACK
+          - CARTON
+          - DRUM
+          - BAG
+          - PALLET
+          - CONE
+          - HANK
+        stockUnitId:
+          type: string
+          format: uuid
+        weightUnit:
+          type:
+          - string
+          - "null"
+      required:
+      - barcode
+      - batchCode
+      - batchId
+      - stockUnitId
     OwnershipTriageCaseResponse:
       type: object
       description: A customer currently requiring a commercial ownership assignment
@@ -94500,6 +96256,37 @@ components:
       - size
       - totalElements
       - totalPages
+    PagedResponseQualityWithdrawal:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/QualityWithdrawal"
+        first:
+          type: boolean
+        last:
+          type: boolean
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+      required:
+      - content
+      - first
+      - last
+      - page
+      - size
+      - totalElements
+      - totalPages
     PagedResponseQuoteResponse:
       type: object
       properties:
@@ -94879,6 +96666,37 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/WorkOrderConsumptionResponse"
+        first:
+          type: boolean
+        last:
+          type: boolean
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+      required:
+      - content
+      - first
+      - last
+      - page
+      - size
+      - totalElements
+      - totalPages
+    PagedResponseWorkOrderReservationCandidate:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkOrderReservationCandidate"
         first:
           type: boolean
         last:
@@ -97555,6 +99373,299 @@ components:
       - id
       - name
       - path
+    QualityWithdrawal:
+      type: object
+      description: "Stock a quality decision released from one reservation, what has\
+        \ replaced it since, and what is still missing. Readable after the original\
+        \ reservation has closed"
+      properties:
+        batchCode:
+          type: string
+        batchId:
+          type: string
+          format: uuid
+          description: The source lot
+        blockedQuantity:
+          type: number
+          description: "Held by units whose cut is physically recorded: blocked pending\
+            \ reconciliation, not released"
+        excessQuantity:
+          type: number
+          description: Replacement beyond the withdrawn quantity; zero when none
+        id:
+          type: string
+          format: uuid
+        outcome:
+          type: string
+          enum:
+          - RELEASED
+          - QUARANTINED
+          - NONCONFORMING
+        outstandingQuantity:
+          type: number
+          description: Withdrawn quantity not yet replaced; zero when covered
+        ownerType:
+          type: string
+          enum:
+          - SALES_ORDER_LINE
+          - WORK_ORDER
+        qualityDecisionId:
+          type: string
+          format: uuid
+        recordedReplacementQuantity:
+          type: number
+          description: "Reserved as replacement over time, released ones included;\
+            \ history"
+        replacement:
+          $ref: "#/components/schemas/StockCapability"
+          description: "Whether a replacement can be reserved from the source lot\
+            \ now. Refused with a reason when nothing is outstanding, the lot has\
+            \ no eligible unit, or the work order cannot take a reservation"
+        replacementQuantity:
+          type: number
+          description: "Effective replacement now: the sum of the replacements' effective\
+            \ quantities. A replacement released unused no longer counts"
+        replacements:
+          type: array
+          items:
+            $ref: "#/components/schemas/QualityWithdrawalReplacement"
+        reservationClosed:
+          type: boolean
+          description: True when the withdrawal took the last of that reservation
+        reservationId:
+          type: string
+          format: uuid
+          description: The reservation the stock was withdrawn from
+        routingDetail:
+          type:
+          - string
+          - "null"
+          description: "Why the last routing attempt ended as it did, when the method\
+            \ alone does not say"
+        routingMethod:
+          type:
+          - string
+          - "null"
+          description: How the recipient was selected
+        routingStatus:
+          type: string
+          description: Whether the person responsible has been told
+          enum:
+          - PENDING
+          - DELIVERED
+          - UNRESOLVED
+        salesOrderId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        salesOrderLineId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        unit:
+          type: string
+          description: Unit of every quantity above
+        units:
+          type: array
+          items:
+            $ref: "#/components/schemas/QualityWithdrawnUnit"
+        withdrawnAt:
+          type: string
+          format: date-time
+        withdrawnQuantity:
+          type: number
+          description: Released from the reservation by the decision
+        workOrderId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        workOrderNumber:
+          type:
+          - string
+          - "null"
+      required:
+      - batchCode
+      - batchId
+      - blockedQuantity
+      - excessQuantity
+      - id
+      - outcome
+      - outstandingQuantity
+      - ownerType
+      - qualityDecisionId
+      - recordedReplacementQuantity
+      - replacement
+      - replacementQuantity
+      - replacements
+      - reservationClosed
+      - reservationId
+      - routingStatus
+      - unit
+      - units
+      - withdrawnAt
+      - withdrawnQuantity
+    QualityWithdrawalReplacement:
+      type: object
+      description: A reservation made from the source lot to replace withdrawn stock
+      properties:
+        consumedQuantity:
+          type: number
+          description: Drawn against the replacement reservation so far
+        effectiveQuantity:
+          type: number
+          description: "What the replacement covers now: drawn, plus still held while\
+            \ the reservation is open, plus any part quality withdrew from it (that\
+            \ part is carried by its own withdrawal)"
+        quantity:
+          type: number
+          description: "Reserved when the replacement was made; history, never changed"
+        replacedAt:
+          type: string
+          format: date-time
+        replacedBy:
+          type: string
+          format: uuid
+        reservationId:
+          type: string
+          format: uuid
+        reservationStatus:
+          type:
+          - string
+          - "null"
+          description: Current status of the replacement reservation
+          enum:
+          - ACTIVE
+          - PARTIALLY_CONSUMED
+          - FULFILLED
+          - CANCELLED
+        unit:
+          type: string
+      required:
+      - consumedQuantity
+      - effectiveQuantity
+      - quantity
+      - replacedAt
+      - replacedBy
+      - reservationId
+      - unit
+    QualityWithdrawalReplacementConflictProblem:
+      type: object
+      description: "A refusal of the withdrawal, the work order, the lot, the request\
+        \ key or the write; no unit is named"
+      properties:
+        args:
+          type: array
+          description: Dynamic arguments for parameterized frontend messages
+          items: {}
+        code:
+          type: string
+          description: Stable code of the refusal
+          enum:
+          - QUALITY_WITHDRAWAL_NOT_REPLACEABLE
+          - QUALITY_WITHDRAWAL_ORDER_MISMATCH
+          - QUALITY_WITHDRAWAL_LOT_MISMATCH
+          - QUALITY_WITHDRAWAL_REQUEST_KEY_REUSED
+          - WORK_ORDER_NOT_RESERVABLE
+          - WORK_ORDER_HOLD_ACTIVE
+          - WORK_ORDER_HOLD_PRODUCT_CHANGED
+          - BATCH_CERTIFICATION_EXPIRED
+          - OPTIMISTIC_LOCK
+          - DATA_INTEGRITY
+          - ILLEGAL_STATE
+        detail:
+          type:
+          - string
+          - "null"
+        errors:
+          type: object
+          additionalProperties:
+            type: string
+          description: "Validation field errors, if applicable"
+        instance:
+          type:
+          - string
+          - "null"
+          format: uri
+        properties:
+          type:
+          - object
+          - "null"
+          additionalProperties: {}
+        status:
+          type: integer
+          format: int32
+        title:
+          type:
+          - string
+          - "null"
+        traceId:
+          type: string
+          description: Reference of this failure that also appears in the server log.
+            Present on server errors.
+        type:
+          type: string
+          format: uri
+      required:
+      - code
+    QualityWithdrawnUnit:
+      type: object
+      description: A stock unit a quality decision withdrew
+      properties:
+        barcode:
+          type: string
+        blocked:
+          type: boolean
+          description: "True when the unit's cut was physically recorded: its allocation\
+            \ was kept and the unit is blocked pending reconciliation, not released"
+        packageType:
+          type: string
+          enum:
+          - BALE
+          - ROLL
+          - BOBBIN
+          - SACK
+          - CARTON
+          - DRUM
+          - BAG
+          - PALLET
+          - CONE
+          - HANK
+        quantity:
+          type: number
+          description: What the reservation still held of this unit when it was withdrawn
+        reconciled:
+          type:
+          - boolean
+          - "null"
+          description: "For a blocked unit: whether its allocation has since been\
+            \ closed by the cut's verification or another release. Null for a released\
+            \ unit"
+        reconciledAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+          description: When the blocked allocation was closed
+        reconciliationReason:
+          type:
+          - string
+          - "null"
+          description: Why the blocked allocation was closed
+        stockUnitId:
+          type: string
+          format: uuid
+        unit:
+          type: string
+      required:
+      - barcode
+      - blocked
+      - packageType
+      - quantity
+      - stockUnitId
+      - unit
     QuantityAcceptanceBasis:
       type: string
       enum:
@@ -98831,6 +100942,17 @@ components:
         tradingPartnerId:
           type: string
           format: uuid
+    ReconcileStockOwnershipRequest:
+      type: object
+      description: Why the old reservation or the ownerless unit is released
+      properties:
+        reason:
+          type: string
+          description: What was checked on the physical stock
+          maxLength: 1000
+          minLength: 0
+      required:
+      - reason
     RecordArrivalEstimateRequest:
       type: object
       properties:
@@ -99313,6 +101435,36 @@ components:
       required:
       - expectedRevision
       - stockUnitIds
+    ReplaceWithdrawnStockRequest:
+      type: object
+      description: Whole stock units of the source lot to reserve for the affected
+        work order in place of withdrawn stock
+      properties:
+        batchId:
+          type: string
+          format: uuid
+          description: The lot of the withdrawal; any other is refused
+        requestKey:
+          type: string
+          format: uuid
+          description: Chosen by the client for this attempt. Sending the same key
+            again returns the first result and reserves nothing more
+        stockUnitIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+          maxItems: 500
+          minItems: 0
+        workOrderId:
+          type: string
+          format: uuid
+          description: The work order of the withdrawal; any other is refused
+      required:
+      - batchId
+      - requestKey
+      - stockUnitIds
+      - workOrderId
     RequestLineHoldRequest:
       type: object
       properties:
@@ -99575,6 +101727,102 @@ components:
       required:
       - quantity
       - referenceType
+    ReserveWorkOrderStockUnitsRequest:
+      type: object
+      description: Whole stock units of one lot to reserve for a work order. All are
+        reserved or none
+      properties:
+        batchId:
+          type: string
+          format: uuid
+          description: The lot every named unit belongs to
+        remarks:
+          type:
+          - string
+          - "null"
+          description: Optional note kept on the reservation
+          maxLength: 500
+          minLength: 0
+        stockUnitIds:
+          type: array
+          description: Distinct stock units to reserve. A repeated identifier is refused
+            with STOCK_UNIT_DUPLICATE_SELECTION
+          items:
+            type: string
+            format: uuid
+          maxItems: 500
+          minItems: 0
+      required:
+      - batchId
+      - stockUnitIds
+    ReservedStockUnit:
+      type: object
+      description: "A stock unit held by one exact reservation, with what the link\
+        \ still holds"
+      properties:
+        barcode:
+          type: string
+        consumption:
+          $ref: "#/components/schemas/StockCapability"
+          description: "Whether this unit can be drawn against the reservation now:\
+            \ the reservation's own capability, then the unit's quality disposition"
+        currentWeight:
+          type: number
+          description: "Current weight: the upper bound of a draw"
+        heldQuantity:
+          type: number
+          description: What the reservation still holds of this unit
+        length:
+          type:
+          - number
+          - "null"
+        lengthUnit:
+          type:
+          - string
+          - "null"
+        packageType:
+          type: string
+          enum:
+          - BALE
+          - ROLL
+          - BOBBIN
+          - SACK
+          - CARTON
+          - DRUM
+          - BAG
+          - PALLET
+          - CONE
+          - HANK
+        status:
+          type: string
+          description: PARTIAL after a first draw; the reservation still owns the
+            unit
+          enum:
+          - AVAILABLE
+          - PARTIAL
+          - RESERVED
+          - IN_TRANSIT
+          - ON_HOLD
+          - QUARANTINE
+          - DEPLETED
+          - DISPOSED
+        stockUnitId:
+          type: string
+          format: uuid
+        unit:
+          type: string
+        weightUnit:
+          type: string
+      required:
+      - barcode
+      - consumption
+      - currentWeight
+      - heldQuantity
+      - packageType
+      - status
+      - stockUnitId
+      - unit
+      - weightUnit
     ResetDemoResponse:
       type: object
       description: Summary returned after resetting a demo tenant with fresh sample
@@ -103663,6 +105911,110 @@ components:
           type: string
         timestamp:
           type: string
+    StockCapability:
+      type: object
+      description: Whether an action is possible now. The server decides; a refused
+        action carries a stable code and a reason in the request's language
+      properties:
+        allowed:
+          type: boolean
+        reason:
+          type:
+          - string
+          - "null"
+          description: Reason in the request's language; null when allowed
+        reasonCode:
+          type:
+          - string
+          - "null"
+          description: Stable refusal code; null when allowed
+      required:
+      - allowed
+    StockOwnershipReconciliationEntry:
+      type: object
+      description: The record of one controlled release
+      properties:
+        batchId:
+          type: string
+          format: uuid
+        consumedQuantityKept:
+          type: number
+          description: Consumption already recorded against the reservation; left
+            as it was
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum:
+          - QUANTITY_RESERVATION_RELEASED
+          - OWNERLESS_UNIT_RELEASED
+        reason:
+          type: string
+        reconciledAt:
+          type: string
+          format: date-time
+        reconciledBy:
+          type: string
+          format: uuid
+        releasedQuantity:
+          type: number
+          description: What came back to available stock
+        reservationId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        stockUnitId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        unit:
+          type: string
+      required:
+      - batchId
+      - consumedQuantityKept
+      - id
+      - kind
+      - reason
+      - reconciledAt
+      - reconciledBy
+      - releasedQuantity
+      - unit
+    StockOwnershipReconciliationReport:
+      type: object
+      description: Stock whose ownership cannot be read from an exact unit link. Each
+        list holds at most 500 entries; the totals count all of them
+      properties:
+        counterMismatchTotal:
+          type: integer
+          format: int64
+        counterMismatches:
+          type: array
+          items:
+            $ref: "#/components/schemas/LotReservationCounterMismatch"
+        ownerlessUnitTotal:
+          type: integer
+          format: int64
+        ownerlessUnits:
+          type: array
+          items:
+            $ref: "#/components/schemas/OwnerlessReservedStockUnit"
+        unlinkedReservationTotal:
+          type: integer
+          format: int64
+        unlinkedReservations:
+          type: array
+          items:
+            $ref: "#/components/schemas/UnlinkedStockReservation"
+      required:
+      - counterMismatchTotal
+      - counterMismatches
+      - ownerlessUnitTotal
+      - ownerlessUnits
+      - unlinkedReservationTotal
+      - unlinkedReservations
     StockProposalAction:
       type: string
       enum:
@@ -104612,6 +106964,63 @@ components:
       required:
       - reason
       - targetLocationId
+    StockUnitSelectionProblem:
+      type: object
+      description: "STOCK_UNIT_SELECTION_INVALID: the whole selection was refused\
+        \ and nothing changed. invalidStockUnits lists every refused unit, in the\
+        \ order submitted"
+      properties:
+        args:
+          type: array
+          description: Dynamic arguments for parameterized frontend messages
+          items: {}
+        code:
+          type: string
+          description: Always STOCK_UNIT_SELECTION_INVALID
+          enum:
+          - STOCK_UNIT_SELECTION_INVALID
+        detail:
+          type:
+          - string
+          - "null"
+        errors:
+          type: object
+          additionalProperties:
+            type: string
+          description: "Validation field errors, if applicable"
+        instance:
+          type:
+          - string
+          - "null"
+          format: uri
+        invalidStockUnits:
+          type: array
+          description: "Every refused unit, in the order submitted"
+          items:
+            $ref: "#/components/schemas/InvalidStockUnit"
+          minItems: 1
+        properties:
+          type:
+          - object
+          - "null"
+          additionalProperties: {}
+        status:
+          type: integer
+          format: int32
+        title:
+          type:
+          - string
+          - "null"
+        traceId:
+          type: string
+          description: Reference of this failure that also appears in the server log.
+            Present on server errors.
+        type:
+          type: string
+          format: uri
+      required:
+      - code
+      - invalidStockUnits
     SubValueInteger:
       type: object
       additionalProperties: false
@@ -105992,6 +108401,51 @@ components:
       required:
       - key
       - values
+    UnlinkedStockReservation:
+      type: object
+      description: "An open quantity reservation on a lot that is tracked by unit,\
+        \ with no stock unit linked to it. It names no unit, so it cannot authorise\
+        \ a draw"
+      properties:
+        batchCode:
+          type: string
+        batchId:
+          type: string
+          format: uuid
+        consumedQuantity:
+          type: number
+        referenceId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        referenceType:
+          type:
+          - string
+          - "null"
+          description: What the reservation was made for
+        remainingQuantity:
+          type: number
+        reservationId:
+          type: string
+          format: uuid
+        reservedAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        reservedQuantity:
+          type: number
+        unit:
+          type: string
+      required:
+      - batchCode
+      - batchId
+      - consumedQuantity
+      - remainingQuantity
+      - reservationId
+      - reservedQuantity
+      - unit
     UnmodelledSpecConstraint:
       type: object
       additionalProperties: false
@@ -108231,6 +110685,24 @@ components:
         qualityGradeId:
           type: string
           format: uuid
+        remainingQuantity:
+          type:
+          - number
+          - "null"
+          description: The stock unit's authoritative remaining quantity after this
+            draw. Returned by the draw command only; null in history reads
+        remainingUnit:
+          type:
+          - string
+          - "null"
+          description: Unit of measure of remainingQuantity; null in history reads
+        reservationId:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: The reservation this draw debited; null for a draw from unreserved
+            stock
         stockUnitId:
           type: string
           format: uuid
@@ -108432,6 +110904,57 @@ components:
       - plannedQty
       - productionSpecs
       - unit
+    WorkOrderReservationCandidate:
+      type: object
+      description: A work order that can take a stock reservation now (sent or in
+        progress)
+      properties:
+        consumptionAllowed:
+          type: boolean
+          description: "Whether a draw can be recorded now: only for work in progress"
+        id:
+          type: string
+          format: uuid
+        outputProductId:
+          type:
+          - string
+          - "null"
+          format: uuid
+        plannedQty:
+          type: number
+        productCode:
+          type:
+          - string
+          - "null"
+          description: Product code shown beside the number
+        reservation:
+          $ref: "#/components/schemas/StockCapability"
+          description: Whether the order can take a reservation now. Refused with
+            WORK_ORDER_HOLD_PRODUCT_CHANGED when its sales line's product has changed
+        status:
+          type: string
+          enum:
+          - DRAFT
+          - PENDING_APPROVAL
+          - APPROVED
+          - REJECTED
+          - SENT
+          - IN_PROGRESS
+          - COMPLETED
+          - CANCELLED
+        unit:
+          type: string
+        workOrderNumber:
+          type: string
+          example: WO-20261212-00007
+      required:
+      - consumptionAllowed
+      - id
+      - plannedQty
+      - reservation
+      - status
+      - unit
+      - workOrderNumber
     WorkOrderResponse:
       type: object
       properties:
@@ -108555,6 +111078,130 @@ components:
           type: string
         yieldPercentage:
           type: number
+    WorkOrderStockReservation:
+      type: object
+      description: A work order's reservation of whole stock units of one lot
+      properties:
+        batchCode:
+          type: string
+        batchId:
+          type: string
+          format: uuid
+        consumedQuantity:
+          type: number
+        consumption:
+          $ref: "#/components/schemas/StockCapability"
+          description: "Whether a draw against this reservation can be recorded now:\
+            \ the work order, the lot's status and measure, and recorded unit ownership"
+        remainingQuantity:
+          type: number
+        reservationId:
+          type: string
+          format: uuid
+        reservedAt:
+          type: string
+          format: date-time
+        reservedBy:
+          type:
+          - string
+          - "null"
+          format: uuid
+          description: Who made the reservation
+        reservedQuantity:
+          type: number
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - PARTIALLY_CONSUMED
+          - FULFILLED
+          - CANCELLED
+        unit:
+          type: string
+        units:
+          type: array
+          description: "The units this reservation holds now, partly used ones included"
+          items:
+            $ref: "#/components/schemas/ReservedStockUnit"
+        withdrawnQuantity:
+          type: number
+          description: Returned to the lot because quality withdrew units of it
+        workOrderId:
+          type: string
+          format: uuid
+        workOrderNumber:
+          type:
+          - string
+          - "null"
+      required:
+      - batchCode
+      - batchId
+      - consumedQuantity
+      - consumption
+      - remainingQuantity
+      - reservationId
+      - reservedAt
+      - reservedQuantity
+      - status
+      - unit
+      - units
+      - withdrawnQuantity
+      - workOrderId
+    WorkOrderStockReservationConflictProblem:
+      type: object
+      description: "A refusal of the work order, the lot or the write; no unit is\
+        \ named"
+      properties:
+        args:
+          type: array
+          description: Dynamic arguments for parameterized frontend messages
+          items: {}
+        code:
+          type: string
+          description: Stable code of the refusal
+          enum:
+          - WORK_ORDER_NOT_RESERVABLE
+          - WORK_ORDER_HOLD_ACTIVE
+          - WORK_ORDER_HOLD_PRODUCT_CHANGED
+          - BATCH_CERTIFICATION_EXPIRED
+          - OPTIMISTIC_LOCK
+          - DATA_INTEGRITY
+          - ILLEGAL_STATE
+        detail:
+          type:
+          - string
+          - "null"
+        errors:
+          type: object
+          additionalProperties:
+            type: string
+          description: "Validation field errors, if applicable"
+        instance:
+          type:
+          - string
+          - "null"
+          format: uri
+        properties:
+          type:
+          - object
+          - "null"
+          additionalProperties: {}
+        status:
+          type: integer
+          format: int32
+        title:
+          type:
+          - string
+          - "null"
+        traceId:
+          type: string
+          description: Reference of this failure that also appears in the server log.
+            Present on server errors.
+        type:
+          type: string
+          format: uri
+      required:
+      - code
     WorkingCapitalResponse:
       type: object
       description: Working capital view (DSO + DPO + operating cash gap). DIO and

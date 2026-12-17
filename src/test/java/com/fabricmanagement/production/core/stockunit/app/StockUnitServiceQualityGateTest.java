@@ -53,6 +53,8 @@ class StockUnitServiceQualityGateTest {
   @Mock private ApplicationEventPublisher eventPublisher;
   @Mock private WarehouseLocationPort warehouseLocationPort;
   @Mock private com.fabricmanagement.production.core.stockunit.api.StockUnitOwnershipPort ownership;
+  @Mock private StockUnitAllocationLedger ledger;
+  @Mock private StockRefusals refusals;
   @InjectMocks private StockUnitService service;
 
   @BeforeEach
@@ -187,8 +189,15 @@ class StockUnitServiceQualityGateTest {
 
   private void givenUnitAndBatch(StockUnit unit, Batch batch) {
     when(stockUnitRepository.findById(unit.getId())).thenReturn(Optional.of(unit));
-    when(batchRepository.findByIdAndTenantIdForUpdate(BATCH_ID, TENANT_ID))
+    lenient()
+        .when(batchRepository.findByIdAndTenantIdForUpdate(BATCH_ID, TENANT_ID))
         .thenReturn(Optional.of(batch));
+    // The lot lock and the measure rule are the ledger's (QC-STOP-1 F1); here the lot counts in the
+    // unit's own measure, so the drawn weight is what the lot loses.
+    lenient().when(ledger.lockLot(TENANT_ID, BATCH_ID)).thenReturn(batch);
+    lenient()
+        .when(ledger.lotQuantityOfDraw(any(), any(), any()))
+        .thenAnswer(invocation -> invocation.getArgument(2));
   }
 
   private StockUnit unit(QualityDisposition disposition, UUID locationId) {

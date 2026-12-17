@@ -89,6 +89,14 @@ class PurchaseOrderReceiptMaterializationIT {
   @Autowired private QualityDecisionRepository qualityDecisionRepository;
   @Autowired private QualityDecisionUnitRepository qualityDecisionUnitRepository;
 
+  @Autowired
+  private com.fabricmanagement.production.core.workorder.infra.repository.WorkOrderRepository
+      workOrderRepository;
+
+  @Autowired
+  private com.fabricmanagement.production.core.workorder.app.WorkOrderUnitReservationService
+      unitReservations;
+
   @MockitoBean private PurchaseOrderQueryService purchaseOrderQueryService;
 
   @BeforeEach
@@ -221,17 +229,50 @@ class PurchaseOrderReceiptMaterializationIT {
     assertThat(lot.qualityBreakdown())
         .singleElement()
         .satisfies(row -> assertThat(row.grade()).isNull());
-    assertThat(
-            batchService
-                .reserve(
+    // QC-STOP-1 A1: the received lot has rolls, so it is reserved by naming them; a quantity
+    // reservation of it is refused.
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () ->
+                batchService.reserve(
                     batch.getId(),
                     ReserveRequest.builder()
                         .quantity(BigDecimal.ONE)
                         .referenceId(UUID.randomUUID())
                         .referenceType("WORK_ORDER")
-                        .build())
-                .getUnit())
-        .isEqualTo("M");
+                        .build()))
+        .isInstanceOf(
+            com.fabricmanagement.production.core.batch.domain.exception.BatchTrackedByUnitException
+                .class);
+    assertThat(batchRepository.findById(batch.getId()).orElseThrow().getReservedQuantity())
+        .isEqualByComparingTo("0");
+
+    // The received rolls are reserved by name for a work order, in the lot's own measure.
+    com.fabricmanagement.production.core.workorder.domain.WorkOrder order =
+        com.fabricmanagement.production.core.workorder.domain.WorkOrder.builder()
+            .workOrderNumber("WO-PO-RECEIPT-1")
+            .moduleType(
+                com.fabricmanagement.production.core.workorder.domain.WorkOrderModuleType.WEAVING)
+            .fulfillmentType(
+                com.fabricmanagement.production.core.workorder.domain.FulfillmentType.INTERNAL)
+            .plannedQty(new BigDecimal("4"))
+            .unit("M")
+            .status(com.fabricmanagement.production.core.workorder.domain.WorkOrderStatus.SENT)
+            .productCode("PO-RECEIPT-FINISH")
+            .build();
+    order.setTenantId(TENANT_ID);
+    UUID orderId = workOrderRepository.saveAndFlush(order).getId();
+    List<UUID> rolls =
+        stockUnitRepository
+            .findByTenantIdAndBatchIdInAndIsActiveTrue(TENANT_ID, List.of(batch.getId()))
+            .stream()
+            .map(unit -> unit.getId())
+            .toList();
+    var reservation = unitReservations.reserve(orderId, batch.getId(), rolls, null);
+    assertThat(reservation.unit()).isEqualTo("M");
+    assertThat(reservation.reservedQuantity()).isEqualByComparingTo("4.0");
+    assertThat(reservation.units()).hasSize(2);
+    assertThat(batchRepository.findById(batch.getId()).orElseThrow().getReservedQuantity())
+        .isEqualByComparingTo("4.0");
   }
 
   private GoodsReceiptConfirmedEvent.ReceiptItemData item(

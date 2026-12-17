@@ -48,7 +48,6 @@ import com.fabricmanagement.production.core.batch.app.BatchService;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
 import com.fabricmanagement.production.core.batch.dto.BatchDto;
 import com.fabricmanagement.production.core.batch.dto.CreateBatchRequest;
-import com.fabricmanagement.production.core.batch.dto.ReserveRequest;
 import com.fabricmanagement.production.core.stockunit.app.StockUnitService;
 import com.fabricmanagement.production.core.stockunit.domain.PackageType;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnit;
@@ -369,15 +368,14 @@ public class SalesQuoteDemoSeeder {
             addRoll(id, "23087", 3, "95", "28.000", fabricGrades.first().getId());
           });
 
-      BatchDto lot24020 =
-          ensureLot(
-              gabardine,
-              "LOT-24020",
-              "450",
-              BATCH_UNIT_METRES,
-              ecru.getId(),
-              "Second Quality Ecru — piece-backed demo lot",
-              id -> addRolls(id, "24020", 18, "25", "25.000", fabricGrades.second().getId()));
+      ensureLot(
+          gabardine,
+          "LOT-24020",
+          "450",
+          BATCH_UNIT_METRES,
+          ecru.getId(),
+          "Second Quality Ecru — piece-backed demo lot",
+          id -> addRolls(id, "24020", 18, "25", "25.000", fabricGrades.second().getId()));
 
       ensureLot(
           combedYarn,
@@ -462,14 +460,10 @@ public class SalesQuoteDemoSeeder {
           lot24012.getId(),
           "2000");
 
-      // ── Hard reservation: an order in progress holds 200 m of the Ecru bulk lot ──
-      batchService.reserve(
-          lot24020.getId(),
-          ReserveRequest.builder()
-              .quantity(new BigDecimal("200"))
-              .referenceType("SALES_ORDER")
-              .remarks("Order in progress — hard reservation (demo)")
-              .build());
+      // The Ecru lot is tracked by roll, so it takes no quantity reservation (ADR-0011 Amendment 3
+      // §A): stock is held by naming the rolls for a work order or a sales order line. The seed
+      // used to hold 200 m of it for an order that did not exist; no such ownerless hold is
+      // created any more, and every roll of LOT-24020 is free stock.
 
       // ── Draft quote for the demo user, one line pre-filled, no lots yet ──
       Quote draftQuote =

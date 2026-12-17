@@ -339,14 +339,17 @@ public class PieceAllocationService implements PieceAllocationPort {
           measure == PrimaryMeasure.LENGTH
               ? measureService.toCanonical(unit.getLength(), unit.getLengthUnit(), measure)
               : measureService.toCanonical(unit.getCurrentWeight(), unit.getUnit(), measure);
-      if (canonical.isEmpty() || canonical.get().signum() <= 0) {
+      // A share the allocation cannot store exactly is refused, never rounded (QC-STOP-1 R3).
+      if (canonical.isEmpty()
+          || canonical.get().signum() <= 0
+          || !BatchPrimaryMeasureService.isRepresentable(canonical.get())) {
         return Optional.empty();
       }
       shares.add(new PieceShare(unit.getId(), canonical.get()));
       total = total.add(canonical.get());
     }
     Optional<BigDecimal> lotQuantity = measureService.fromCanonical(total, lot.getUnit(), measure);
-    if (lotQuantity.isEmpty()) {
+    if (lotQuantity.isEmpty() || !BatchPrimaryMeasureService.isRepresentable(lotQuantity.get())) {
       return Optional.empty();
     }
     return Optional.of(
@@ -361,7 +364,8 @@ public class PieceAllocationService implements PieceAllocationPort {
         allocation.getSalesOrderLineId(),
         allocation.getQuantity(),
         allocation.getUnit(),
-        allocation.getAllocatedAt());
+        allocation.getAllocatedAt(),
+        allocation.isQualityBlocked());
   }
 
   private record PieceShare(UUID stockUnitId, BigDecimal canonicalQuantity) {}

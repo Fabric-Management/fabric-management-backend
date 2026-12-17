@@ -73,6 +73,8 @@ public class OrderIntakeReadinessService {
                     Function.identity()));
     Map<UUID, List<PieceAllocationPort.PieceAllocationView>> allocations =
         allocation.activeForOrder(tenantId, order.getId()).stream()
+            // Quality-blocked rolls are not held stock the order can rely on (QC-STOP-1 D2).
+            .filter(view -> !view.qualityBlocked())
             .collect(
                 Collectors.groupingBy(PieceAllocationPort.PieceAllocationView::salesOrderLineId));
 

@@ -67,6 +67,8 @@ public class BatchOperationsService {
   private final ApplicationEventPublisher applicationEventPublisher;
   private final QualityDecisionService qualityDecisionService;
   private final FiberBatchSnapshotter fiberBatchSnapshotter;
+  private final com.fabricmanagement.production.core.stockunit.app.StockUnitAllocationLedger
+      unitLedger;
 
   // ── Blend ─────────────────────────────────────────────────────────────────
 
@@ -101,6 +103,9 @@ public class BatchOperationsService {
     List<Batch> parentBatches = new ArrayList<>();
     for (BlendParentRequest p : request.getParents()) {
       Batch parent = loadBatch(p.getParentBatchId(), tenantId);
+      // ADR-0011 Amendment 3 §A: a blend takes a quantity of each parent, so a parent with stock
+      // units is refused before the child, its lineage or any consumption is written.
+      unitLedger.assertQuantityPathAllowed(tenantId, parent);
       if (parent.getStatus() != BatchStatus.AVAILABLE) {
         throw new BatchDomainException(
             String.format(

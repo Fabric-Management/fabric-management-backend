@@ -5,6 +5,7 @@ import com.fabricmanagement.common.infrastructure.web.PagedResponse;
 import com.fabricmanagement.production.core.stockunit.app.StockUnitQueryService;
 import com.fabricmanagement.production.core.stockunit.app.StockUnitService;
 import com.fabricmanagement.production.core.stockunit.dto.*;
+import com.fabricmanagement.production.core.workorder.app.WorkOrderConsumptionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -34,6 +35,7 @@ public class StockUnitController {
 
   private final StockUnitService stockUnitService;
   private final StockUnitQueryService stockUnitQueryService;
+  private final WorkOrderConsumptionService workOrderConsumptionService;
 
   // ── Creation ──────────────────────────────────────────────────────────────
 
@@ -93,7 +95,15 @@ public class StockUnitController {
 
   @PostMapping("/{id}/consume")
   @PreAuthorize("@auth.can(authentication, 'products', 'write')")
-  @Operation(summary = "Consume weight from an AVAILABLE/PARTIAL StockUnit")
+  @Operation(
+      summary = "Consume weight from an AVAILABLE/PARTIAL StockUnit",
+      description =
+          "The direct draw from stock nobody holds. A unit that a work order or a sales order"
+              + " holds is refused with STOCK_HELD_BY_ANOTHER_OWNER (409), also when it is"
+              + " partly used; a unit quality has not released is refused with"
+              + " STOCK_UNIT_NOT_RELEASED (422). A draw for production is recorded against its"
+              + " work order through POST /work-orders/{id}/consume-stock-unit instead"
+              + " (EXE-D-007).")
   public ResponseEntity<ApiResponse<StockUnitDto>> consume(
       @PathVariable UUID id, @Valid @RequestBody ConsumeRequest request) {
     var unit = stockUnitService.consume(id, request.amount());
@@ -102,11 +112,18 @@ public class StockUnitController {
 
   @PostMapping("/{id}/consume-reserved")
   @PreAuthorize("@auth.can(authentication, 'products', 'write')")
-  @Operation(summary = "Atomically release reservation and consume from a RESERVED StockUnit")
+  @Operation(
+      summary = "Draw from a StockUnit that the work order holds",
+      description =
+          "Same rules and the same consumption record as POST"
+              + " /work-orders/{id}/consume-stock-unit: the order must be in progress and not"
+              + " held, and must hold the unit through an exact reservation. The unit stays"
+              + " held after a partial draw. A unit the order does not hold is refused with"
+              + " STOCK_HELD_BY_ANOTHER_OWNER (409).")
   public ResponseEntity<ApiResponse<StockUnitDto>> consumeReserved(
       @PathVariable UUID id, @Valid @RequestBody ConsumeReservedRequest request) {
-    var unit = stockUnitService.consumeReserved(id, request.amount(), request.workOrderId());
-    return ResponseEntity.ok(ApiResponse.success(StockUnitDto.from(unit)));
+    workOrderConsumptionService.consumeHeldStockUnit(request.workOrderId(), id, request.amount());
+    return ResponseEntity.ok(ApiResponse.success(stockUnitQueryService.findById(id)));
   }
 
   @PostMapping("/{id}/reverse-consumption")
@@ -204,7 +221,12 @@ public class StockUnitController {
 
   @PostMapping("/{id}/reserve")
   @PreAuthorize("@auth.can(authentication, 'products', 'write')")
-  @Operation(summary = "Reserve a StockUnit")
+  @Operation(
+      summary = "Reserve a StockUnit (refused: a reservation needs an owner)",
+      description =
+          "Always refused with STOCK_UNIT_RESERVATION_OWNER_REQUIRED (409). A unit is reserved"
+              + " for a named work order through POST /work-orders/{id}/stock-unit-reservations,"
+              + " or allocated to a sales order line by sales.")
   public ResponseEntity<ApiResponse<StockUnitDto>> reserve(@PathVariable UUID id) {
     var unit = stockUnitService.reserve(id);
     return ResponseEntity.ok(ApiResponse.success(StockUnitDto.from(unit)));
@@ -212,7 +234,13 @@ public class StockUnitController {
 
   @PostMapping("/{id}/release-reserve")
   @PreAuthorize("@auth.can(authentication, 'products', 'write')")
-  @Operation(summary = "Release a StockUnit reservation")
+  @Operation(
+      summary = "Release a StockUnit that is reserved without an owner",
+      description =
+          "Only for a unit marked reserved that no work order or sales order holds (a record"
+              + " from before unit ownership). A unit an active owner holds is refused with"
+              + " STOCK_HELD_BY_ANOTHER_OWNER (409): its owner releases it. The audited form of"
+              + " this release is under /stock-ownership-reconciliation.")
   public ResponseEntity<ApiResponse<StockUnitDto>> releaseReservation(@PathVariable UUID id) {
     var unit = stockUnitService.releaseReservation(id);
     return ResponseEntity.ok(ApiResponse.success(StockUnitDto.from(unit)));
