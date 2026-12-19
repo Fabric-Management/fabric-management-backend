@@ -106,6 +106,7 @@ class SalesQuoteDemoSeederTest {
   @Mock private DepartmentRepository departmentRepository;
   @Mock private OrganizationService organizationService;
   @Mock private FabricStockDemoSeeder fabricStockDemoSeeder;
+  @Mock private DyeingOrderDemoSeeder dyeingOrderDemoSeeder;
 
   private final List<TradingPartnerDto> partners = new ArrayList<>();
   private final Map<String, UUID> batchIdsByCode = new HashMap<>();
@@ -136,6 +137,7 @@ class SalesQuoteDemoSeederTest {
             departmentRepository,
             organizationService,
             fabricStockDemoSeeder,
+            dyeingOrderDemoSeeder,
             clock);
   }
 
@@ -151,8 +153,10 @@ class SalesQuoteDemoSeederTest {
     seeder.seedFor(TENANT_ID);
     seeder.seedFor(TENANT_ID);
 
-    // Existing quote data short-circuits; the independently idempotent fabric examples still run.
+    // Existing quote data short-circuits; the independently idempotent fabric examples still run,
+    // and the dyeing order step reaches its own guard on the first seed and on the replay.
     verify(fabricStockDemoSeeder, times(2)).seedFor(TENANT_ID);
+    verify(dyeingOrderDemoSeeder, times(2)).seedFor(TENANT_ID);
     ArgumentCaptor<CreateTradingPartnerRequest> partnerCaptor =
         ArgumentCaptor.forClass(CreateTradingPartnerRequest.class);
     verify(tradingPartnerService, times(1)).createPartner(partnerCaptor.capture(), eq(EMMA_ID));
@@ -326,7 +330,8 @@ class SalesQuoteDemoSeederTest {
     assertThat(lines.stream().filter(line -> line.getSelectedLots() == null)).hasSize(1);
 
     // QC-STOP-1 B1: the Ecru lot is tracked by roll, so the seed makes no quantity reservation on
-    // it (or on any lot); an ownerless hold is no longer seeded.
+    // it (or on any lot); an ownerless hold is no longer seeded. Its eight held rolls are named by
+    // DyeingOrderDemoSeeder for a real owner (QC-STOP-2 §6 scenario 4).
     verify(batchService, never()).reserve(any(), any());
   }
 
@@ -344,6 +349,7 @@ class SalesQuoteDemoSeederTest {
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("grades unavailable");
     verify(tradingPartnerService, never()).createPartner(any(), any());
+    verify(dyeingOrderDemoSeeder, never()).seedFor(any());
     // The finally block must still restore the previous tenant context.
     assertThat(TenantContext.getCurrentTenantIdOrNull()).isNull();
   }
