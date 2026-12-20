@@ -3,6 +3,7 @@ package com.fabricmanagement.production.quality.decision.api.controller;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -28,11 +29,13 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 /**
- * QC-STOP-2 A16 (R4): the stop needs {@code quality:approve} and nothing else. Through the real
- * permission evaluator and controller, a quality approver with no {@code products} permission
- * quarantines a reserved bale, the reservation gives it up and the person who reserved it is told
- * (EXE-D-004, no planner assigned). A person who can reserve and draw stock but cannot approve is
- * refused and nothing changes. This replaces the live check that no playground persona could make.
+ * QC-STOP-2 A16 (R4, R7): the stop needs {@code quality:approve} and nothing else. Through the real
+ * permission evaluator and controller, a person whose only grant is {@code quality:approve} (no
+ * {@code quality:read}, no {@code products} permission) quarantines a reserved bale, the
+ * reservation gives it up and the person who reserved it is told (EXE-D-004, no planner assigned).
+ * The same person is refused a quality read, which shows the grant is approval only. A person who
+ * can reserve and draw stock but cannot approve is refused and nothing changes. This replaces the
+ * live check that no playground persona could make.
  */
 @AutoConfigureMockMvc(addFilters = false)
 class QualityApproveAloneIT extends UnitStockITSupport {
@@ -51,7 +54,7 @@ class QualityApproveAloneIT extends UnitStockITSupport {
       throws Exception {
     Role stockRole =
         role("STOCK_PLANNER", "products:read", "products:write", "quality:read", "quality:write");
-    Role approverRole = role("QUALITY_APPROVER", "quality:read", "quality:approve");
+    Role approverRole = role("QUALITY_APPROVER", "quality:approve");
     UUID operator = user("Tom", "Hale", stockRole, "EN");
     UUID approver = user("Grace", "Whitfield", approverRole, "EN");
     Lot lot = releasedLot("250", "250");
@@ -69,7 +72,10 @@ class QualityApproveAloneIT extends UnitStockITSupport {
     assertThat(decisions(lot.id())).isEqualTo(decisionsBefore);
     assertThat(withdrawals(order)).isEmpty();
 
-    // With quality:approve alone it is accepted.
+    // The approver holds no quality:read: reading the lot's decisions is refused.
+    readDecisions(approver, lot.id()).andExpect(status().isForbidden());
+
+    // With quality:approve alone the stop is accepted.
     quarantine(approver, lot.id(), lot.bale(0))
         .andExpect(status().isCreated())
         .andExpect(jsonPath("$.data.outcome").value("QUARANTINED"))
@@ -111,6 +117,18 @@ class QualityApproveAloneIT extends UnitStockITSupport {
                   "stockUnitIds":["%s"]}
                   """
                       .formatted(bale)));
+    } finally {
+      restoreContext();
+    }
+  }
+
+  private ResultActions readDecisions(UUID person, UUID lotId) throws Exception {
+    authenticate(person);
+    restoreContext();
+    try {
+      return mvc.perform(
+          get("/api/v1/production/quality/batches/{batchId}/decisions", lotId)
+              .with(authentication(SecurityContextHolder.getContext().getAuthentication())));
     } finally {
       restoreContext();
     }
