@@ -19,7 +19,9 @@ import com.fabricmanagement.production.core.batch.domain.PrimaryMeasure;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnitStatus;
 import com.fabricmanagement.production.core.stockunit.infra.repository.StockUnitRepository;
+import java.lang.reflect.Field;
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
@@ -30,8 +32,11 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
-import org.springframework.test.util.ReflectionTestUtils;
 
+/**
+ * STOCK-BALANCE-1 A17 (ADR-0017, TD-126): the nightly comparison looks only at lots tracked by
+ * unit, uses the physical remainder with every exit counter, and reports without writing.
+ */
 @ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
 class StockUnitReconciliationServiceTest {
 
@@ -49,8 +54,6 @@ class StockUnitReconciliationServiceTest {
     service =
         new StockUnitReconciliationService(
             tenantQueryPort, batchRepository, stockUnitRepository, primaryMeasureService);
-    when(tenantQueryPort.findAllActiveTenants())
-        .thenReturn(List.of(new TenantReference(TENANT_ID, "TEST", "Test Tenant", "TENANT")));
   }
 
   @AfterEach
@@ -61,13 +64,13 @@ class StockUnitReconciliationServiceTest {
   @Test
   void skipsNonWeightAndUnsupportedBatchesWithoutInterruptingWeightReconciliation(
       CapturedOutput output) {
-    Batch fabric = batch("FABRIC-1", ProductType.FABRIC, "M", "10", "0");
-    Batch yarn = batch("YARN-1", ProductType.YARN, "KG", "8", "0");
-    Batch chemical = batch("CHEM-1", ProductType.CHEMICAL, "L", "4", "0");
-    Batch fiber = batch("FIBER-1", ProductType.FIBER, "KG", "6", "1");
-    Batch consumable = batch("CONS-1", ProductType.CONSUMABLE, "PCS", "3", "0");
-    when(batchRepository.findByTenantIdAndStatusIn(eq(TENANT_ID), anyCollection()))
-        .thenReturn(List.of(fabric, yarn, chemical, fiber, consumable));
+    Batch fabric = batch("FABRIC-1", ProductType.FABRIC, "M", "10", "0", "0");
+    Batch yarn = batch("YARN-1", ProductType.YARN, "KG", "8", "0", "0");
+    Batch chemical = batch("CHEM-1", ProductType.CHEMICAL, "L", "4", "0", "0");
+    Batch fiber = batch("FIBER-1", ProductType.FIBER, "KG", "6", "1", "0");
+    Batch consumable = batch("CONS-1", ProductType.CONSUMABLE, "PCS", "3", "0", "0");
+    activeLots(fabric, yarn, chemical, fiber, consumable);
+    trackedByUnit(fabric, yarn, chemical, fiber, consumable);
     when(primaryMeasureService.primaryMeasure(ProductType.FABRIC))
         .thenReturn(PrimaryMeasure.LENGTH);
     when(primaryMeasureService.primaryMeasure(ProductType.YARN)).thenReturn(PrimaryMeasure.WEIGHT);
@@ -82,7 +85,6 @@ class StockUnitReconciliationServiceTest {
     when(stockUnitRepository.sumCurrentWeightByBatchId(
             TENANT_ID, fiber.getId(), StockUnitStatus.DISPOSED))
         .thenReturn(new BigDecimal("5"));
-    ReflectionTestUtils.setField(service, "autoFix", true);
 
     service.reconcileAllTenants();
 
@@ -105,24 +107,98 @@ class StockUnitReconciliationServiceTest {
   }
 
   @Test
-  void weightBatchStillReconcilesAndAutoFixes() {
-    Batch yarn = batch("YARN-2", ProductType.YARN, "KG", "10", "2");
-    when(batchRepository.findByTenantIdAndStatusIn(eq(TENANT_ID), anyCollection()))
-        .thenReturn(List.of(yarn));
-    when(primaryMeasureService.primaryMeasure(ProductType.YARN)).thenReturn(PrimaryMeasure.WEIGHT);
-    when(stockUnitRepository.sumCurrentWeightByBatchId(
-            TENANT_ID, yarn.getId(), StockUnitStatus.DISPOSED))
-        .thenReturn(new BigDecimal("7"));
-    ReflectionTestUtils.setField(service, "autoFix", true);
+  void aLotThatNeverHadUnitsIsNotComparedWithUnits(CapturedOutput output) {
+    Batch scalar = batch("FIBER-SCALAR", ProductType.FIBER, "KG", "290", "5", "0");
+    activeLots(scalar);
+    when(stockUnitRepository.existsByTenantIdAndBatchId(TENANT_ID, scalar.getId()))
+        .thenReturn(false);
 
     service.reconcileAllTenants();
 
-    assertThat(yarn.getConsumedQuantity()).isEqualByComparingTo("3");
-    verify(batchRepository).save(yarn);
+    verify(stockUnitRepository, never()).sumCurrentWeightByBatchId(any(), any(), any());
+    verify(batchRepository, never()).save(any(Batch.class));
+    assertThat(scalar.getConsumedQuantity()).isEqualByComparingTo("5");
+    assertThat(output.getAll())
+        .doesNotContain("Reconciliation discrepancy")
+        .doesNotContain("Reconciliation incomplete");
+  }
+
+  @Test
+  void aTrackedLotWithoutActiveUnitsIsReportedAsIncomplete(CapturedOutput output) {
+    Batch lost = batch("FIBER-LOST", ProductType.FIBER, "KG", "500", "0", "0");
+    activeLots(lost);
+    when(stockUnitRepository.existsByTenantIdAndBatchId(TENANT_ID, lost.getId())).thenReturn(true);
+    when(stockUnitRepository.existsByTenantIdAndBatchIdAndIsActiveTrue(TENANT_ID, lost.getId()))
+        .thenReturn(false);
+
+    service.reconcileAllTenants();
+
+    verify(stockUnitRepository, never()).sumCurrentWeightByBatchId(any(), any(), any());
+    verify(batchRepository, never()).save(any(Batch.class));
+    assertThat(output.getAll())
+        .contains("Reconciliation incomplete (stock units missing)")
+        .contains("batch=FIBER-LOST")
+        .contains("0 discrepancies, 1 incomplete lots");
+  }
+
+  @Test
+  void theComparisonCountsEveryExitAndNeverCorrectsTheLot(CapturedOutput output) {
+    // 10 kg, 2 drawn and 1 destroyed: 7 kg is present.
+    Batch matching = batch("YARN-2", ProductType.YARN, "KG", "10", "2", "1");
+    Batch differing = batch("YARN-3", ProductType.YARN, "KG", "10", "2", "1");
+    activeLots(matching, differing);
+    trackedByUnit(matching, differing);
+    when(primaryMeasureService.primaryMeasure(ProductType.YARN)).thenReturn(PrimaryMeasure.WEIGHT);
+    when(stockUnitRepository.sumCurrentWeightByBatchId(
+            TENANT_ID, matching.getId(), StockUnitStatus.DISPOSED))
+        .thenReturn(new BigDecimal("7"));
+    when(stockUnitRepository.sumCurrentWeightByBatchId(
+            TENANT_ID, differing.getId(), StockUnitStatus.DISPOSED))
+        .thenReturn(new BigDecimal("6"));
+
+    service.reconcileAllTenants();
+    service.reconcileAllTenants();
+
+    assertThat(differing.getConsumedQuantity()).isEqualByComparingTo("2");
+    assertThat(differing.getDisposedQuantity()).isEqualByComparingTo("1");
+    verify(batchRepository, never()).save(any(Batch.class));
+    assertThat(output.getAll())
+        .contains("Batch: YARN-3, NominalRemaining: 7, PhysicalSum: 6")
+        .doesNotContain("Batch: YARN-2")
+        .contains("1 discrepancies, 0 incomplete lots");
+  }
+
+  @Test
+  void theLegacyAutoFixSwitchIsGone() {
+    assertThat(
+            Arrays.stream(StockUnitReconciliationService.class.getDeclaredFields())
+                .map(Field::getName))
+        .doesNotContain("autoFix");
+  }
+
+  /** One tenant whose open lots are these. Only the tests that run the comparison need it. */
+  private void activeLots(Batch... lots) {
+    when(tenantQueryPort.findAllActiveTenants())
+        .thenReturn(List.of(new TenantReference(TENANT_ID, "TEST", "Test Tenant", "TENANT")));
+    when(batchRepository.findByTenantIdAndStatusIn(eq(TENANT_ID), anyCollection()))
+        .thenReturn(List.of(lots));
+  }
+
+  private void trackedByUnit(Batch... lots) {
+    for (Batch lot : lots) {
+      when(stockUnitRepository.existsByTenantIdAndBatchId(TENANT_ID, lot.getId())).thenReturn(true);
+      when(stockUnitRepository.existsByTenantIdAndBatchIdAndIsActiveTrue(TENANT_ID, lot.getId()))
+          .thenReturn(true);
+    }
   }
 
   private static Batch batch(
-      String code, ProductType productType, String unit, String quantity, String consumedQuantity) {
+      String code,
+      ProductType productType,
+      String unit,
+      String quantity,
+      String consumedQuantity,
+      String disposedQuantity) {
     Batch batch =
         Batch.builder()
             .productId(UUID.randomUUID())
@@ -132,6 +208,7 @@ class StockUnitReconciliationServiceTest {
             .reservedQuantity(BigDecimal.ZERO)
             .consumedQuantity(new BigDecimal(consumedQuantity))
             .wasteQuantity(BigDecimal.ZERO)
+            .disposedQuantity(new BigDecimal(disposedQuantity))
             .unit(unit)
             .status(BatchStatus.AVAILABLE)
             .build();

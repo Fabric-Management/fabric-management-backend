@@ -40423,6 +40423,7 @@ paths:
           - QUALITY_TEST
           - SHIPMENT_DISPATCH
           - SHIPMENT_RETURN
+          - DISPOSAL
       - in: query
         name: pageable
         required: true
@@ -78084,8 +78085,8 @@ components:
             when available.
         availableQuantity:
           type: number
-          description: Calculated available quantity (quantity - reserved - consumed
-            - waste)
+          description: Physically present and not reserved (quantity - consumed -
+            dispatched - disposed - reserved)
         batchCode:
           type: string
           description: Internal unique batch code/lot number
@@ -78110,6 +78111,12 @@ components:
           type: string
           format: date-time
           description: Creation timestamp
+        dispatchedQuantity:
+          type: number
+          description: Gross quantity that left on outbound shipments
+        disposedQuantity:
+          type: number
+          description: Unused stock that was physically destroyed
         expiryDate:
           type: string
           format: date-time
@@ -78216,7 +78223,8 @@ components:
           description: Waste percentage calculated automatically
         wasteQuantity:
           type: number
-          description: Quantity declared as waste
+          description: "Process loss: the part of the consumed quantity recorded as\
+            \ waste"
         yarnSpecs:
           $ref: "#/components/schemas/YarnAttributes"
           description: Detailed specifications for YARN batches. Null for other product
@@ -90747,6 +90755,7 @@ components:
           - QUALITY_TEST
           - SHIPMENT_DISPATCH
           - SHIPMENT_RETURN
+          - DISPOSAL
         uid:
           type: string
         unit:

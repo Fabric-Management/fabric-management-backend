@@ -63,6 +63,7 @@ public class InventoryBalanceUpdater {
       case TRANSFER_OUT:
       case SAMPLE:
       case SHIPMENT_DISPATCH:
+      case DISPOSAL:
         balance.setQuantity(balance.getQuantity().subtract(event.getQuantity()));
         break;
 

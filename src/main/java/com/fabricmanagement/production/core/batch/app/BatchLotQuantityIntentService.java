@@ -301,9 +301,7 @@ public class BatchLotQuantityIntentService implements BatchLotQuantityIntentPort
     var resolution = primaryMeasureService.resolve(batch);
     return primaryMeasureService
         .toCanonical(
-            batch.getQuantity().subtract(batch.getConsumedQuantity()),
-            batch.getUnit(),
-            resolution.primaryMeasure())
+            batch.getPhysicalRemainingQuantity(), batch.getUnit(), resolution.primaryMeasure())
         .orElseThrow(
             () ->
                 new BatchUnitMeasureMismatchException(

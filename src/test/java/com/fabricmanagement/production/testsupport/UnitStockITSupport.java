@@ -304,7 +304,8 @@ public abstract class UnitStockITSupport extends AbstractFabricAppIntegrationTes
 
   protected Map<String, Object> lotCounters(UUID lotId) {
     return systemJdbc.queryForMap(
-        "SELECT quantity, reserved_quantity, consumed_quantity, status"
+        "SELECT quantity, reserved_quantity, consumed_quantity, waste_quantity,"
+            + " dispatched_quantity, disposed_quantity, status"
             + " FROM production.production_execution_batch WHERE id = ?",
         lotId);
   }

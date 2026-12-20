@@ -92,6 +92,16 @@ public class Batch extends BaseEntity {
   @Builder.Default
   private BigDecimal wasteQuantity = BigDecimal.ZERO;
 
+  /** Gross quantity that left on outbound shipments, in the lot's measure (ADR-0017). */
+  @Column(name = "dispatched_quantity", nullable = false, precision = 15, scale = 3)
+  @Builder.Default
+  private BigDecimal dispatchedQuantity = BigDecimal.ZERO;
+
+  /** Unused stock that was physically destroyed, in the lot's measure (ADR-0017). */
+  @Column(name = "disposed_quantity", nullable = false, precision = 15, scale = 3)
+  @Builder.Default
+  private BigDecimal disposedQuantity = BigDecimal.ZERO;
+
   @Column(name = "unit", nullable = false, length = 20)
   private String unit;
 
@@ -137,6 +147,12 @@ public class Batch extends BaseEntity {
     }
     if (wasteQuantity == null) {
       wasteQuantity = BigDecimal.ZERO;
+    }
+    if (dispatchedQuantity == null) {
+      dispatchedQuantity = BigDecimal.ZERO;
+    }
+    if (disposedQuantity == null) {
+      disposedQuantity = BigDecimal.ZERO;
     }
   }
 
@@ -227,14 +243,27 @@ public class Batch extends BaseEntity {
   }
 
   /**
-   * Get available quantity (quantity - reservedQuantity - consumedQuantity).
+   * What is still physically present, held or not (ADR-0017 exit counters): the quantity less what
+   * production consumed, what was dispatched and what was destroyed.
    *
-   * <p>Note: {@code wasteQuantity} is a subset of {@code consumedQuantity} (you can only waste what
-   * was consumed), so it is intentionally NOT subtracted separately here — it is already accounted
-   * for within {@code consumedQuantity}.
+   * <p>{@code wasteQuantity} classifies part of {@code consumedQuantity} as process loss. It is not
+   * an exit of its own and is never subtracted again.
    */
+  public BigDecimal getPhysicalRemainingQuantity() {
+    return quantity
+        .subtract(consumedQuantity)
+        .subtract(dispatchedQuantity)
+        .subtract(disposedQuantity);
+  }
+
+  /** Physically present and not reserved. */
   public BigDecimal getAvailableQuantity() {
-    return quantity.subtract(reservedQuantity).subtract(consumedQuantity);
+    return getPhysicalRemainingQuantity().subtract(reservedQuantity);
+  }
+
+  /** The least the lot's quantity may be: everything held and everything that already left. */
+  public BigDecimal getMinimumQuantity() {
+    return reservedQuantity.add(consumedQuantity).add(dispatchedQuantity).add(disposedQuantity);
   }
 
   /**
@@ -475,7 +504,7 @@ public class Batch extends BaseEntity {
   }
 
   private void transitionAfterConsumption() {
-    if (this.consumedQuantity.compareTo(this.quantity) >= 0
+    if (getPhysicalRemainingQuantity().compareTo(BigDecimal.ZERO) <= 0
         && this.reservedQuantity.compareTo(BigDecimal.ZERO) == 0) {
       this.status = BatchStatus.DEPLETED;
     } else if (this.status == BatchStatus.AVAILABLE || this.status == BatchStatus.RESERVED) {
@@ -504,10 +533,53 @@ public class Batch extends BaseEntity {
   }
 
   /**
+   * Whether a new disposal may start on this lot (EXE-D-011). A lot on hold is under investigation
+   * and a lot awaiting its quality decision has not been judged: destroying stock could remove the
+   * evidence, so both refuse, and no ordinary command overrides that. Quarantined and rejected
+   * material may be destroyed. A lot that is depleted, returned or destroyed as a whole has nothing
+   * left to dispose of. The unit's own state is checked separately.
+   */
+  public void assertDisposalAllowed() {
+    if (this.status == BatchStatus.ON_HOLD
+        || this.status == BatchStatus.PENDING_QC
+        || this.status == BatchStatus.DEPLETED
+        || this.status == BatchStatus.RETURNED
+        || this.status == BatchStatus.DESTROYED) {
+      throw new InvalidStatusTransitionException("Batch", this.status.name(), "DISPOSAL");
+    }
+  }
+
+  /**
+   * Destroys unused stock that is physically present and not reserved (ADR-0017). Only {@code
+   * disposedQuantity} grows: a disposal is neither production consumption nor process loss, and it
+   * does not start production. The lot is depleted once nothing is left.
+   *
+   * <p>The lot's status decides whether a new disposal may start: see {@link
+   * #assertDisposalAllowed()}.
+   *
+   * @param qty amount destroyed, in the lot's measure
+   */
+  public void dispose(BigDecimal qty) {
+    if (qty == null || qty.compareTo(BigDecimal.ZERO) <= 0) {
+      throw new BatchDomainException("Disposal amount must be positive for batch " + batchCode);
+    }
+    assertDisposalAllowed();
+    if (getAvailableQuantity().compareTo(qty) < 0) {
+      throw new InsufficientStockException(getId(), batchCode, qty, getAvailableQuantity(), unit);
+    }
+    this.disposedQuantity = this.disposedQuantity.add(qty);
+    if (getPhysicalRemainingQuantity().compareTo(BigDecimal.ZERO) == 0
+        && this.reservedQuantity.compareTo(BigDecimal.ZERO) == 0) {
+      this.status = BatchStatus.DEPLETED;
+    }
+    onUpdate();
+  }
+
+  /**
    * Adjust the total quantity of this batch (physical count correction, write-off, damage, etc.).
    *
    * <p>Positive delta = found more stock; negative delta = write-off / loss. The new quantity must
-   * not fall below the sum of reserved + consumed (committed stock).
+   * not fall below {@link #getMinimumQuantity()}: what is reserved and what already left.
    *
    * @param delta the adjustment amount (positive or negative)
    */
@@ -516,7 +588,7 @@ public class Batch extends BaseEntity {
       throw new BatchDomainException("Adjustment delta must be non-zero for batch " + batchCode);
     }
     BigDecimal newQuantity = this.quantity.add(delta);
-    BigDecimal committed = this.reservedQuantity.add(this.consumedQuantity);
+    BigDecimal committed = getMinimumQuantity();
 
     if (newQuantity.compareTo(BigDecimal.ZERO) < 0) {
       throw new BatchDomainException("Adjusted quantity cannot be negative");
@@ -525,8 +597,17 @@ public class Batch extends BaseEntity {
       throw new BatchDomainException(
           String.format(
               "Adjusted quantity (%.3f %s) cannot be less than committed stock "
-                  + "(reserved %.3f + consumed %.3f = %.3f %s) for batch %s",
-              newQuantity, unit, reservedQuantity, consumedQuantity, committed, unit, batchCode));
+                  + "(reserved %.3f + consumed %.3f + dispatched %.3f + disposed %.3f = %.3f %s)"
+                  + " for batch %s",
+              newQuantity,
+              unit,
+              reservedQuantity,
+              consumedQuantity,
+              dispatchedQuantity,
+              disposedQuantity,
+              committed,
+              unit,
+              batchCode));
     }
 
     this.quantity = newQuantity;
@@ -559,6 +640,14 @@ public class Batch extends BaseEntity {
           String.format(
               "Cannot reverse %.3f %s: only %.3f %s was consumed in batch %s",
               qty, unit, consumedQuantity, unit, batchCode));
+    }
+    // Process loss classifies consumption: what stays consumed must still cover it.
+    if (this.consumedQuantity.subtract(qty).compareTo(this.wasteQuantity) < 0) {
+      throw new BatchDomainException(
+          String.format(
+              "Cannot reverse %.3f %s: %.3f %s of the consumption of batch %s is recorded as"
+                  + " process loss",
+              qty, unit, wasteQuantity, unit, batchCode));
     }
 
     this.consumedQuantity = this.consumedQuantity.subtract(qty);

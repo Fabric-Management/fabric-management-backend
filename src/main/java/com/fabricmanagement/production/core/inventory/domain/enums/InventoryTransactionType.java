@@ -16,5 +16,7 @@ public enum InventoryTransactionType {
   TRANSFER_IN,
   QUALITY_TEST,
   SHIPMENT_DISPATCH,
-  SHIPMENT_RETURN
+  SHIPMENT_RETURN,
+  /** Unused stock physically destroyed. Process loss of consumed material stays {@link #WASTE}. */
+  DISPOSAL
 }

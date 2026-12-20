@@ -160,7 +160,9 @@ class WorkOrderUnitReservationIT extends UnitStockITSupport {
                     start.await();
                     unitReservations.reserve(order, lot.id(), lot.bales(), null);
                     return true;
-                  } catch (RuntimeException refused) {
+                  } catch (StockRefusalException refused) {
+                    // Only the ownership refusal is the losing attempt (TD-131): any other
+                    // failure, such as a stale lot, fails the test.
                     return false;
                   } finally {
                     TenantContext.clear();

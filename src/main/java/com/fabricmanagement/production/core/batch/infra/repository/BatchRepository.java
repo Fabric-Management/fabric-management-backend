@@ -49,6 +49,17 @@ public interface BatchRepository
 
   List<Batch> findByTenantIdAndIdInAndIsActiveTrue(UUID tenantId, Collection<UUID> ids);
 
+  /**
+   * The products of the active lots among {@code ids}, without loading the lots. The stock locks
+   * need the product before the lot row is locked; a lot read into the session at that point would
+   * be stale once another transaction changed it while this one waited.
+   */
+  @Query(
+      "SELECT DISTINCT b.productId FROM Batch b"
+          + " WHERE b.tenantId = :tenantId AND b.id IN :ids AND b.isActive = true")
+  List<UUID> findProductIdsByTenantIdAndIdInAndIsActiveTrue(
+      @Param("tenantId") UUID tenantId, @Param("ids") Collection<UUID> ids);
+
   /** Lots with stock units whose reserved counter is above zero (QC-STOP-1 B8 report). */
   @Query(
       """

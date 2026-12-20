@@ -91,6 +91,27 @@ public class BatchEventListener {
         event.getEventId().toString());
   }
 
+  /**
+   * ADR-0017: a disposal is its own movement, tied to the destroyed unit and the place it stood. It
+   * is never logged as waste, which classifies consumed material.
+   */
+  @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
+  public void onBatchDisposed(BatchDisposedEvent event) {
+    log.debug("Handling BatchDisposedEvent for batchId={}", event.getBatchId());
+    inventoryTransactionCommandService.logTransaction(
+        event.getTenantId(),
+        event.getBatchId(),
+        InventoryTransactionType.DISPOSAL,
+        event.getQuantity(),
+        event.getUnit(),
+        event.getLocationId(),
+        event.getStockUnitId(),
+        "STOCK_UNIT",
+        "Disposal — " + event.getReason(),
+        InventoryTransactionReasonCode.OTHER,
+        event.getEventId().toString());
+  }
+
   @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
   public void onBatchWasteRecorded(BatchWasteRecordedEvent event) {
     log.debug("Handling BatchWasteRecordedEvent for batchId={}", event.getBatchId());

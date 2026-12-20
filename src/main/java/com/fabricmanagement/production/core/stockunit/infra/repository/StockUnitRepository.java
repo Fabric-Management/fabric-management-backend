@@ -69,6 +69,12 @@ public interface StockUnitRepository extends JpaRepository<StockUnit, UUID> {
 
   boolean existsByTenantIdAndBatchIdAndIsActiveTrue(UUID tenantId, UUID batchId);
 
+  /**
+   * Whether the lot ever had a stock unit, active or not: the evidence that it is tracked by unit
+   * even when no active unit is left (ADR-0017, TD-126).
+   */
+  boolean existsByTenantIdAndBatchId(UUID tenantId, UUID batchId);
+
   boolean existsByTenantIdAndBatchIdInAndIsActiveTrue(UUID tenantId, List<UUID> batchIds);
 
   List<StockUnit> findByTenantIdAndBatchIdInAndIsActiveTrue(UUID tenantId, List<UUID> batchIds);

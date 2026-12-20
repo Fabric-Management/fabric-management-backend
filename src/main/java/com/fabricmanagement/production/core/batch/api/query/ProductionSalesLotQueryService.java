@@ -199,8 +199,7 @@ public class ProductionSalesLotQueryService {
 
   private BigDecimal physicalBatchQuantity(Batch batch) {
     PrimaryMeasure measure = primaryMeasureService.resolve(batch).primaryMeasure();
-    return canonicalBatchQuantity(
-        batch, batch.getQuantity().subtract(batch.getConsumedQuantity()), measure);
+    return canonicalBatchQuantity(batch, batch.getPhysicalRemainingQuantity(), measure);
   }
 
   private BigDecimal canonicalBatchQuantity(

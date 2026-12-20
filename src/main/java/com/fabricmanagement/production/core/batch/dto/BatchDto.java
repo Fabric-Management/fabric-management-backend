@@ -61,10 +61,19 @@ public class BatchDto {
   @Schema(description = "Quantity consumed in production")
   private BigDecimal consumedQuantity;
 
-  @Schema(description = "Quantity declared as waste")
+  @Schema(description = "Process loss: the part of the consumed quantity recorded as waste")
   private BigDecimal wasteQuantity;
 
-  @Schema(description = "Calculated available quantity (quantity - reserved - consumed - waste)")
+  @Schema(description = "Gross quantity that left on outbound shipments")
+  private BigDecimal dispatchedQuantity;
+
+  @Schema(description = "Unused stock that was physically destroyed")
+  private BigDecimal disposedQuantity;
+
+  @Schema(
+      description =
+          "Physically present and not reserved"
+              + " (quantity - consumed - dispatched - disposed - reserved)")
   private BigDecimal availableQuantity;
 
   @Schema(description = "Net output quantity (if applicable)")
@@ -160,6 +169,8 @@ public class BatchDto {
             .reservedQuantity(entity.getReservedQuantity())
             .consumedQuantity(entity.getConsumedQuantity())
             .wasteQuantity(entity.getWasteQuantity())
+            .dispatchedQuantity(entity.getDispatchedQuantity())
+            .disposedQuantity(entity.getDisposedQuantity())
             .availableQuantity(entity.getAvailableQuantity())
             .netOutputQuantity(entity.getNetOutputQuantity())
             .wastePercentage(entity.getWastePercentage())
