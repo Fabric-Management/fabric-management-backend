@@ -550,6 +550,19 @@ public class Batch extends BaseEntity {
   }
 
   /**
+   * Whether the lot can be moved to another location as a whole (TD-127). A lot that is depleted,
+   * returned or destroyed is no longer in the warehouse, whatever its counters say, so there is
+   * nothing to move. Every other status keeps the rule it had: this check adds no quality gate.
+   */
+  public void assertTransferAllowed() {
+    if (this.status == BatchStatus.DEPLETED
+        || this.status == BatchStatus.RETURNED
+        || this.status == BatchStatus.DESTROYED) {
+      throw new InvalidStatusTransitionException("Batch", this.status.name(), "TRANSFER");
+    }
+  }
+
+  /**
    * Destroys unused stock that is physically present and not reserved (ADR-0017). Only {@code
    * disposedQuantity} grows: a disposal is neither production consumption nor process loss, and it
    * does not start production. The lot is depleted once nothing is left.

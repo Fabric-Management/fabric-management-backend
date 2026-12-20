@@ -67,6 +67,43 @@ class StockUnitTest {
     assertEquals(StockUnitStatus.IN_TRANSIT, transferable.getStatus());
   }
 
+  /**
+   * STOCK-BALANCE-1, TD-122: a part-used unit goes back to the store and arrives still part-used.
+   */
+  @Test
+  void aPartlyUsedUnitCanBeTransferredAndArrivesPartlyUsed() {
+    UUID source = UUID.randomUUID();
+    UUID target = UUID.randomUUID();
+    StockUnit partial = stockUnit(QualityDisposition.RELEASED, source);
+    partial.consume(new BigDecimal("15.000"));
+    assertEquals(StockUnitStatus.PARTIAL, partial.getStatus());
+
+    partial.startTransfer(target);
+
+    assertEquals(StockUnitStatus.IN_TRANSIT, partial.getStatus());
+    assertEquals(source, partial.getPreviousLocationId());
+
+    partial.arriveAt(target);
+
+    assertEquals(StockUnitStatus.PARTIAL, partial.getStatus());
+    assertEquals(target, partial.getLocationId());
+    assertEquals(0, new BigDecimal("30.000").compareTo(partial.getCurrentWeight()));
+  }
+
+  @Test
+  void aUnitThatIsNotOnItsWayCannotArriveAndOneOnItsWayCannotLeaveAgain() {
+    StockUnit unit = stockUnit(QualityDisposition.RELEASED, UUID.randomUUID());
+
+    assertThrows(StockUnitDomainException.class, unit::assertInTransit);
+    assertThrows(StockUnitDomainException.class, () -> unit.arriveAt(UUID.randomUUID()));
+
+    unit.startTransfer(UUID.randomUUID());
+
+    unit.assertInTransit();
+    assertThrows(StockUnitDomainException.class, unit::assertCanStartTransfer);
+    assertThrows(StockUnitDomainException.class, () -> unit.startTransfer(UUID.randomUUID()));
+  }
+
   @Test
   void qualityRelocationChangesOnlyLocation() {
     UUID source = UUID.randomUUID();

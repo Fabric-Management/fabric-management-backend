@@ -8,6 +8,12 @@ import java.time.Instant;
 import java.util.UUID;
 import lombok.Getter;
 
+/**
+ * Published when a lot counted by quantity alone has been moved to another warehouse location.
+ *
+ * <p>{@code quantity} is what physically moved, in the lot's unit: the lot's quantity less what was
+ * consumed, dispatched or disposed of (TD-127). Reserved stock is part of it.
+ */
 @Getter
 public class BatchTransferredEvent extends DomainEvent {
   private final UUID batchId;

@@ -35,6 +35,14 @@ public interface WarehouseLocationPort {
    */
   QcLocationValidationResult validateQcLocation(UUID locationId);
 
+  /**
+   * Whether stock may be moved to a location: the tenant has it, it is active and it is operational
+   * (neither blocked nor under maintenance). A location the tenant does not have is reported as not
+   * valid and never thrown as missing, so that the caller refuses with one reason and learns
+   * nothing about another tenant's locations.
+   */
+  TransferTargetValidationResult validateTransferTarget(UUID tenantId, UUID locationId);
+
   /** Lists the active operational storage locations designated for QC custody. */
   List<QualityRelocationTarget> findQualityRelocationTargets(UUID tenantId);
 

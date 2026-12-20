@@ -487,14 +487,31 @@ public class StockUnitService {
 
   // ── Transfer ──────────────────────────────────────────────────────────────
 
-  /** Initiates a transfer — transitions StockUnit to IN_TRANSIT. */
+  /**
+   * Initiates a transfer — transitions StockUnit to IN_TRANSIT.
+   *
+   * <p>Everything that could refuse the arrival is asked here first, under the lot's lock and
+   * before the unit changes: the unit's own state, the destination, and whether the unit's quantity
+   * can be stated in its lot's unit (TD-122). A roll without a recorded length therefore never
+   * leaves its place only to be stuck on the way.
+   */
   @Transactional
   public StockUnit startTransfer(UUID stockUnitId, UUID targetLocationId) {
     UUID tenantId = TenantContext.requireTenantId();
     UUID actorId = TenantContext.getCurrentUserId();
-    StockUnit unit = lockedFreeUnit(tenantId, stockUnitId);
+    StockUnit unit = loadUnit(stockUnitId, tenantId);
+    Batch lot = ledger.lockLot(tenantId, unit.getBatchId());
+    ledger.refresh(unit);
+    ledger.assertNotHeld(tenantId, unit);
+    unit.assertCanStartTransfer();
 
     UUID fromLocation = unit.getLocationId();
+    if (targetLocationId != null && targetLocationId.equals(fromLocation)) {
+      throw refusals.transferSameLocation();
+    }
+    assertTransferTarget(tenantId, targetLocationId);
+    BigDecimal lotQuantity = transferQuantity(lot, unit);
+
     unit.startTransfer(targetLocationId);
     unit = stockUnitRepository.save(unit);
 
@@ -510,10 +527,12 @@ public class StockUnitService {
         null);
 
     log.debug(
-        "Transfer started: StockUnit={}, from={}, to={}",
+        "Transfer started: StockUnit={}, from={}, to={}, lotQuantity={} {}",
         unit.getBarcode(),
         fromLocation,
-        targetLocationId);
+        targetLocationId,
+        lotQuantity,
+        lot.getUnit());
     return unit;
   }
 
@@ -570,14 +589,32 @@ public class StockUnitService {
     return unit;
   }
 
-  /** Completes a transfer — StockUnit arrives at its destination. */
+  /**
+   * Completes a transfer — StockUnit arrives at its destination.
+   *
+   * <p>The arrival and its two movements are one transaction under the lot's lock, so a repeated or
+   * competing completion finds the unit no longer in transit and is refused without a second pair
+   * of movements. The movements carry what the unit counts for on its lot, in the lot's unit
+   * (TD-122). The place of arrival is checked first, whichever it is (TD-142). A unit that comes
+   * back to the place it left, while that place can still take stock, has not moved between
+   * locations: it arrives, and no movement is written.
+   */
   @Transactional
   public StockUnit completeTransfer(UUID stockUnitId, UUID finalLocationId) {
     UUID tenantId = TenantContext.requireTenantId();
     UUID actorId = TenantContext.getCurrentUserId();
     StockUnit unit = loadUnit(stockUnitId, tenantId);
+    Batch lot = ledger.lockLot(tenantId, unit.getBatchId());
+    ledger.refresh(unit);
+    unit.assertInTransit();
 
     UUID fromLocation = unit.getPreviousLocationId();
+    // Every place a unit actually arrives at must be able to take stock, the place it left
+    // included: that place may have been blocked while the unit was on its way (TD-142).
+    assertTransferTarget(tenantId, finalLocationId);
+    boolean cameBack = finalLocationId.equals(fromLocation);
+    BigDecimal lotQuantity = cameBack ? null : transferQuantity(lot, unit);
+
     unit.arriveAt(finalLocationId);
     unit = stockUnitRepository.save(unit);
 
@@ -590,21 +627,49 @@ public class StockUnitService {
         finalLocationId.toString(),
         actorId,
         1,
-        "Transfer completed");
+        cameBack ? "Transfer returned to its origin" : "Transfer completed");
 
-    eventPublisher.publishEvent(
-        new StockUnitTransferredEvent(
-            tenantId,
-            unit.getId(),
-            unit.getBarcode(),
-            unit.getBatchId(),
-            unit.getCurrentWeight(),
-            unit.getUnit(),
-            fromLocation,
-            finalLocationId));
+    if (!cameBack) {
+      eventPublisher.publishEvent(
+          new StockUnitTransferredEvent(
+              tenantId,
+              unit.getId(),
+              unit.getBarcode(),
+              unit.getBatchId(),
+              lotQuantity,
+              lot.getUnit(),
+              unit.getCurrentWeight(),
+              unit.getUnit(),
+              fromLocation,
+              finalLocationId));
+    }
 
     log.info("Transfer completed: StockUnit={}, arrivedAt={}", unit.getBarcode(), finalLocationId);
     return unit;
+  }
+
+  /** Refuses a destination that is not an active, operational location of this tenant. */
+  private void assertTransferTarget(UUID tenantId, UUID locationId) {
+    if (locationId == null
+        || !warehouseLocationPort
+            .validateTransferTarget(tenantId, locationId)
+            .validTransferTarget()) {
+      throw refusals.transferTargetInvalid();
+    }
+  }
+
+  /**
+   * What the unit counts for on its lot, in the lot's unit: its remaining weight converted for a
+   * lot counted by weight, its recorded length for a lot counted by length. Never a length worked
+   * out from a weight. A measure that is missing, cannot be converted or cannot be recorded exactly
+   * is refused here, before anything changes.
+   */
+  private BigDecimal transferQuantity(Batch lot, StockUnit unit) {
+    BigDecimal quantity = ledger.lotQuantityOfWholeUnit(lot, unit);
+    if (quantity.signum() <= 0) {
+      throw refusals.transferNothingToMove(unit.getBarcode());
+    }
+    return quantity;
   }
 
   // ── Grade Change ──────────────────────────────────────────────────────────
