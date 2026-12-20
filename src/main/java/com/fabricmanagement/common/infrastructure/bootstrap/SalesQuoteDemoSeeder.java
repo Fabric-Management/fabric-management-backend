@@ -81,11 +81,12 @@ import org.springframework.transaction.annotation.Transactional;
  * Seeds the playground sales/ATP demo dataset (DEMO-SALES-1) for the "Pennine Mills Ltd" scenario:
  * quality grades, colour cards (family, type, one approved shade standard with a synthetic target
  * Lab, PFD and greige undyed cards), partner colour codes (customer primary + previous-season
- * alias, supplier code), products with GBP catalogue entries, dye lots with rolls/cartons —
- * stocked, hard-reserved and a deliberately stockless colour — a competing marketer quote whose
- * soft lot-quantity intents shrink Navy free stock, one hard {@code BatchReservation}, and a
- * pre-filled draft quote — so the quote picker and the order form exercise every colour/stock
- * behaviour on realistic British data.
+ * alias, supplier code), products with GBP catalogue entries, dye lots with rolls/cartons — stocked
+ * and a deliberately stockless colour — a competing marketer quote whose soft lot-quantity intents
+ * shrink Navy free stock, and a pre-filled draft quote — so the quote picker and the order form
+ * exercise every colour/stock behaviour on realistic British data. The one hard hold of the
+ * playground, eight named Ecru rolls reserved for a sent dyeing order, is the separate step {@link
+ * DyeingOrderDemoSeeder}; it runs here on a first seed and on a replay, behind its own guard.
  *
  * <p>Runs post-clone inside the cloned tenant's context and writes via application services so real
  * invariants apply. Replays are safe twice over: the whole run is one transaction, and the demo
@@ -289,6 +290,7 @@ public class SalesQuoteDemoSeeder {
   private final DepartmentRepository departmentRepository;
   private final OrganizationService organizationService;
   private final FabricStockDemoSeeder fabricStockDemoSeeder;
+  private final DyeingOrderDemoSeeder dyeingOrderDemoSeeder;
   private final Clock clock;
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -300,6 +302,8 @@ public class SalesQuoteDemoSeeder {
 
       if (!tradingPartnerService.searchByName(tenantId, CUSTOMER_ALBION).isEmpty()) {
         fabricStockDemoSeeder.seedFor(tenantId);
+        // Decides by its own guard, not by the customer marker above.
+        dyeingOrderDemoSeeder.seedFor(tenantId);
         log.info("Sales quote demo data already exists for tenant: {}. Skipping.", tenantId);
         return;
       }
@@ -463,7 +467,8 @@ public class SalesQuoteDemoSeeder {
       // The Ecru lot is tracked by roll, so it takes no quantity reservation (ADR-0011 Amendment 3
       // §A): stock is held by naming the rolls for a work order or a sales order line. The seed
       // used to hold 200 m of it for an order that did not exist; no such ownerless hold is
-      // created any more, and every roll of LOT-24020 is free stock.
+      // created any more. DyeingOrderDemoSeeder, below, reserves eight named rolls of LOT-24020 for
+      // a sent dyeing order where the company has a dyehouse manager; elsewhere every roll is free.
 
       // ── Draft quote for the demo user, one line pre-filled, no lots yet ──
       Quote draftQuote =
@@ -477,6 +482,7 @@ public class SalesQuoteDemoSeeder {
           draftQuote.getId(), gabardine.getId(), fabricGrades.first().getId(), navy.getId());
 
       fabricStockDemoSeeder.seedFor(tenantId);
+      dyeingOrderDemoSeeder.seedFor(tenantId);
       log.info("Successfully provisioned sales quote demo data for tenant: {}", tenantId);
     } finally {
       // Failures propagate to DemoTransactionSeeder's try/catch so THIS transaction (REQUIRES_NEW)

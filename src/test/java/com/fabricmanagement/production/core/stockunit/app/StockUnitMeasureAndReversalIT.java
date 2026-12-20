@@ -92,8 +92,11 @@ class StockUnitMeasureAndReversalIT extends UnitStockITSupport {
 
     stockUnits.dispose(roll, "Water damage at the dock");
 
-    assertThat((BigDecimal) lotCounters(lot.id()).get("consumed_quantity"))
-        .isEqualByComparingTo("125");
+    // ADR-0017: the length leaves as a disposal, not as consumption or process loss.
+    Map<String, Object> counters = lotCounters(lot.id());
+    assertThat((BigDecimal) counters.get("disposed_quantity")).isEqualByComparingTo("125");
+    assertThat((BigDecimal) counters.get("consumed_quantity")).isEqualByComparingTo("0");
+    assertThat((BigDecimal) counters.get("waste_quantity")).isEqualByComparingTo("0");
   }
 
   @Test

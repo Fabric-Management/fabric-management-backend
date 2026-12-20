@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,10 +59,10 @@ public class StockUnitOwnershipService implements StockUnitOwnershipPort {
   @Transactional(readOnly = true)
   public List<UUID> productIdsForLots(Collection<UUID> batchIds) {
     if (batchIds.isEmpty()) return List.of();
+    // Identifiers only: no lot may enter the session before its row is locked (see lockLots).
     return batches
-        .findByTenantIdAndIdInAndIsActiveTrue(TenantContext.requireTenantId(), batchIds)
+        .findProductIdsByTenantIdAndIdInAndIsActiveTrue(TenantContext.requireTenantId(), batchIds)
         .stream()
-        .map(com.fabricmanagement.production.core.batch.domain.Batch::getProductId)
         .distinct()
         .sorted()
         .toList();
@@ -70,11 +71,22 @@ public class StockUnitOwnershipService implements StockUnitOwnershipPort {
   @Override
   @Transactional(propagation = Propagation.MANDATORY)
   public void lockLots(Collection<UUID> batchIds) {
-    productIdsForLots(batchIds).forEach(this::lockProduct);
+    // Stock gate and products first, then the lot rows in a fixed order. The products are read
+    // as identifiers, so each lot is first loaded by the locking read below, after any wait: a
+    // lot loaded earlier would keep the version it had before another writer committed, and
+    // Hibernate would refuse the lock as a stale object.
+    List<UUID> products = productIdsForLots(batchIds);
+    products.forEach(this::lockProduct);
     batchIds.stream()
         .distinct()
         .sorted()
         .forEach(id -> batches.findByIdAndTenantIdForUpdate(id, TenantContext.requireTenantId()));
+    // The product locks were chosen before the lots were locked. Under the lot locks the lots
+    // must still belong to exactly those products, or another product's writers are not held off.
+    if (!productIdsForLots(batchIds).equals(products)) {
+      throw new ObjectOptimisticLockingFailureException(
+          com.fabricmanagement.production.core.batch.domain.Batch.class, List.copyOf(batchIds));
+    }
   }
 
   @Override

@@ -14,24 +14,24 @@ import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 /**
- * Passive mode reconciliation cron job.
+ * Nightly comparison of each lot tracked by unit with its stock units. It reports and never writes:
+ * a correction is a stock command, made by a person and audited (ADR-0017, TD-126).
  *
- * <p>Runs nightly to detect discrepancies between the Batch lot-level summary and the physical
- * StockUnit weights. The comparison is:
+ * <p>For a lot counted by weight the comparison is:
  *
  * <pre>
- *   batch.quantity - batch.consumedQuantity  ==  SUM(stockUnit.currentWeight WHERE status NOT DISPOSED)
+ *   quantity − consumed − dispatched − disposed  ==  SUM(stockUnit.currentWeight WHERE status NOT DISPOSED)
  * </pre>
  *
- * Both sides represent "total weight that has entered the system and has not yet been written off"
- * — reserved weight is still physically present and must be counted on both sides. Length-based and
- * unsupported primary measures are skipped because {@code currentWeight} is always a weight-axis
- * value.
+ * Reserved stock is still present and counts on both sides. A lot that never had a stock unit is
+ * tracked by quantity and has nothing to compare. A lot whose unit records exist but are all
+ * inactive cannot be told from a lot that lost its units, so it is reported as incomplete instead
+ * of being skipped. Length-based and unsupported primary measures are skipped because {@code
+ * currentWeight} is always a weight.
  */
 @Slf4j
 @Service
@@ -42,9 +42,6 @@ public class StockUnitReconciliationService {
   private final BatchRepository batchRepository;
   private final StockUnitRepository stockUnitRepository;
   private final BatchPrimaryMeasureService primaryMeasureService;
-
-  @Value("${application.stockunit.reconciliation-auto-fix:false}")
-  private boolean autoFix;
 
   /** Run every night at 3 AM. */
   @Scheduled(cron = "${application.stockunit.reconciliation-cron:0 0 3 * * ?}")
@@ -78,9 +75,25 @@ public class StockUnitReconciliationService {
     }
 
     int discrepancyCount = 0;
+    int incompleteCount = 0;
     int measureSkipCount = 0;
 
     for (Batch batch : activeBatches) {
+      // A lot that never had a stock unit is tracked by quantity: its counters are the record.
+      if (!stockUnitRepository.existsByTenantIdAndBatchId(tenantId, batch.getId())) {
+        continue;
+      }
+      if (!stockUnitRepository.existsByTenantIdAndBatchIdAndIsActiveTrue(tenantId, batch.getId())) {
+        log.warn(
+            "Reconciliation incomplete (stock units missing): tenant={}, batch={}, physical"
+                + " remainder={} {}. The lot has unit records but none is active.",
+            tenantId,
+            batch.getBatchCode(),
+            batch.getPhysicalRemainingQuantity(),
+            batch.getUnit());
+        incompleteCount++;
+        continue;
+      }
       if (!isWeightBased(batch)) {
         measureSkipCount++;
         continue;
@@ -95,51 +108,29 @@ public class StockUnitReconciliationService {
         physicalSum = BigDecimal.ZERO;
       }
 
-      // C3: Correct comparison:
-      //   Batch side:        quantity - consumedQuantity  (physical stock not yet written off)
-      //   StockUnit side:    SUM(currentWeight) excluding DISPOSED  (same concept)
-      // Note: getAvailableQuantity() also subtracts reservedQuantity, which would create a
-      // systematic false-positive for every batch with active reservations.
-      BigDecimal nominalRemaining = batch.getQuantity().subtract(batch.getConsumedQuantity());
+      // Both sides are what is physically present. Reserved stock is still present, so the
+      // reserved quantity is not subtracted on either side.
+      BigDecimal nominalRemaining = batch.getPhysicalRemainingQuantity();
 
-      // If the difference is non-zero, log it. In a real scenario we might have an acceptable
-      // tolerance.
       if (physicalSum.compareTo(nominalRemaining) != 0) {
         log.warn(
-            "Reconciliation discrepancy found! Tenant: {}, Batch: {}, NominalRemaining: {}, PhysicalSum: {}",
+            "Reconciliation discrepancy found! Tenant: {}, Batch: {}, NominalRemaining: {},"
+                + " PhysicalSum: {}",
             tenantId,
             batch.getBatchCode(),
             nominalRemaining,
             physicalSum);
-
-        if (autoFix) {
-          BigDecimal correctedConsumed = batch.getQuantity().subtract(physicalSum);
-          if (correctedConsumed.compareTo(BigDecimal.ZERO) < 0) {
-            log.warn(
-                "Cannot auto-fix Batch {}: corrected consumed would be negative ({})",
-                batch.getBatchCode(),
-                correctedConsumed);
-          } else {
-            BigDecimal oldConsumed = batch.getConsumedQuantity();
-            batch.setConsumedQuantity(correctedConsumed);
-            batchRepository.save(batch);
-            log.info(
-                "Auto-fixed Batch {}: updated consumedQuantity from {} to {}",
-                batch.getBatchCode(),
-                oldConsumed,
-                correctedConsumed);
-          }
-        }
-
         discrepancyCount++;
       }
     }
 
-    if (discrepancyCount > 0) {
+    if (discrepancyCount > 0 || incompleteCount > 0) {
       log.warn(
-          "Reconciliation completed for tenant {} with {} discrepancies and {} measure skips.",
+          "Reconciliation completed for tenant {} with {} discrepancies, {} incomplete lots and {}"
+              + " measure skips.",
           tenantId,
           discrepancyCount,
+          incompleteCount,
           measureSkipCount);
     } else if (measureSkipCount > 0) {
       log.info(
@@ -164,7 +155,8 @@ public class StockUnitReconciliationService {
       return false;
     } catch (IllegalArgumentException exception) {
       log.info(
-          "Reconciliation skipped (unsupported primary measure): batch={}, productType={}, reason={}",
+          "Reconciliation skipped (unsupported primary measure): batch={}, productType={},"
+              + " reason={}",
           batch.getBatchCode(),
           batch.getProductType(),
           exception.getMessage());

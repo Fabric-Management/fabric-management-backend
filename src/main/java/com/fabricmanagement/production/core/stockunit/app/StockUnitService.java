@@ -7,10 +7,9 @@ import com.fabricmanagement.product.qualitygrade.app.QualityGradeService;
 import com.fabricmanagement.product.qualitygrade.domain.QualityGrade;
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
-import com.fabricmanagement.production.core.batch.domain.WasteCategory;
 import com.fabricmanagement.production.core.batch.domain.event.BatchAdjustedEvent;
 import com.fabricmanagement.production.core.batch.domain.event.BatchConsumedEvent;
-import com.fabricmanagement.production.core.batch.domain.event.BatchWasteRecordedEvent;
+import com.fabricmanagement.production.core.batch.domain.event.BatchDisposedEvent;
 import com.fabricmanagement.production.core.batch.domain.port.QcLocationValidationResult;
 import com.fabricmanagement.production.core.batch.domain.port.WarehouseLocationPort;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
@@ -779,6 +778,16 @@ public class StockUnitService {
     if (reason == null || reason.isBlank()) {
       throw new StockUnitDomainException("Disposal reason must not be blank");
     }
+    if (unit.getStatus() == StockUnitStatus.DISPOSED) {
+      // A repeated request: the unit left the lot once already and keeps its last weight, so
+      // going on would take that quantity from the lot a second time (ADR-0017). Only a request
+      // proven to be the recorded disposal returns its outcome; it is not a new disposal, so
+      // the lot's present status does not matter. Anything else is refused (TD-130).
+      assertSameDisposal(tenantId, unit, reason);
+      return unit;
+    }
+    // EXE-D-011: the lot decides whether a new disposal may start, whatever the unit weighs.
+    batch.assertDisposalAllowed();
 
     BigDecimal disposedWeight = unit.getCurrentWeight();
     // QC-STOP-1 F1: the lot loses the unit in its own measure (its length, for fabric).
@@ -786,9 +795,10 @@ public class StockUnitService {
     unit.dispose();
     unit = stockUnitRepository.save(unit);
 
+    // ADR-0017: destroying unused stock is an exit of its own, not consumption and not process
+    // loss. Only the lot's disposed quantity grows.
     if (disposedLotQuantity.compareTo(BigDecimal.ZERO) > 0) {
-      batch.consumeFromAvailable(disposedLotQuantity);
-      batch.recordWaste(disposedLotQuantity);
+      batch.dispose(disposedLotQuantity);
       batchRepository.save(batch);
     }
 
@@ -816,13 +826,13 @@ public class StockUnitService {
 
     if (disposedLotQuantity.compareTo(BigDecimal.ZERO) > 0) {
       eventPublisher.publishEvent(
-          new BatchWasteRecordedEvent(
+          new BatchDisposedEvent(
               tenantId,
               batch.getId(),
               disposedLotQuantity,
               batch.getUnit(),
-              batch.getLocationId(),
-              WasteCategory.OTHER,
+              unit.getLocationId(),
+              unit.getId(),
               reason));
     }
 
@@ -840,6 +850,27 @@ public class StockUnitService {
    * a reservation that still counts it. Quality stops held stock through a decision, which
    * withdraws it.
    */
+  /**
+   * A request for a unit that is already disposed of is accepted only as the recorded disposal
+   * asked for again, and only on unambiguous evidence ({@link DisposalRetryEvidence}).
+   */
+  private void assertSameDisposal(UUID tenantId, StockUnit unit, String reason) {
+    List<String> recordedReasons =
+        auditLogRepository
+            .findByTenantIdAndStockUnitIdOrderByCreatedAtAsc(tenantId, unit.getId())
+            .stream()
+            .filter(entry -> StockUnitAuditLog.OP_DISPOSE.equals(entry.getOperationType()))
+            .map(StockUnitAuditLog::getReason)
+            .toList();
+    if (!DisposalRetryEvidence.provesSameDisposal(recordedReasons, reason)) {
+      throw new StockUnitDomainException(
+          "StockUnit "
+              + unit.getBarcode()
+              + " is already disposed of, and its record does not show that this request is"
+              + " that disposal.");
+    }
+  }
+
   private StockUnit lockedFreeUnit(UUID tenantId, UUID stockUnitId) {
     StockUnit unit = loadUnit(stockUnitId, tenantId);
     ledger.lockLot(tenantId, unit.getBatchId());

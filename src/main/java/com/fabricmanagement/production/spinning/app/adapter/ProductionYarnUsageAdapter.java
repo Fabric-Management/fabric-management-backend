@@ -34,6 +34,7 @@ public class ProductionYarnUsageAdapter implements YarnUsageSignalSource {
           InventoryTransactionType.TRANSFER_OUT,
           InventoryTransactionType.SAMPLE,
           InventoryTransactionType.SHIPMENT_DISPATCH,
+          InventoryTransactionType.DISPOSAL,
           InventoryTransactionType.ADJUSTMENT);
 
   private final WorkOrderRepository workOrderRepository;

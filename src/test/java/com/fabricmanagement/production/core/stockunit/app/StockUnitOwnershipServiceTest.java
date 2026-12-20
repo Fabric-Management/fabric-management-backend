@@ -6,7 +6,6 @@ import static org.mockito.Mockito.*;
 
 import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
 import com.fabricmanagement.platform.realtime.app.LiveEditLeaseService;
-import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnit;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnitAllocation;
@@ -27,6 +26,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 
 @ExtendWith(MockitoExtension.class)
 class StockUnitOwnershipServiceTest {
@@ -48,11 +48,14 @@ class StockUnitOwnershipServiceTest {
     TenantContext.setCurrentTenantId(tenant);
     var piece = StockUnit.builder().batchId(lotId).status(StockUnitStatus.RESERVED).build();
     piece.setId(pieceId);
-    var lot = Batch.builder().productId(product).build();
     when(pieces.findByTenantIdAndIdInAndIsActiveTrue(tenant, List.of(pieceId)))
         .thenReturn(List.of(piece));
-    when(batches.findByTenantIdAndIdInAndIsActiveTrue(eq(tenant), anyCollection()))
-        .thenReturn(List.of(lot));
+  }
+
+  /** The lot's product, as the lot locks read it. Only the tests that take those locks need it. */
+  private void lotBelongsToItsProduct() {
+    when(batches.findProductIdsByTenantIdAndIdInAndIsActiveTrue(eq(tenant), anyCollection()))
+        .thenReturn(List.of(product));
   }
 
   @AfterEach
@@ -62,6 +65,7 @@ class StockUnitOwnershipServiceTest {
 
   @Test
   void exactWorkOrderLinkCanBeConsumedUnderTheInventoryGate() {
+    lotBelongsToItsProduct();
     when(allocations.findByTenantIdAndStockUnitIdInAndStatus(eq(tenant), anyCollection(), any()))
         .thenReturn(List.of(workOrderLink(workOrder)));
     service.assertReservedConsumption(pieceId, workOrder);
@@ -73,14 +77,43 @@ class StockUnitOwnershipServiceTest {
         .findByTenantIdAndStockUnitIdInAndStatus(eq(tenant), anyCollection(), any());
   }
 
+  /**
+   * STOCK-BALANCE-1 A21: the lot must first be read by its locking query. Loaded before the lock,
+   * it would keep the version it had before a concurrent writer committed, and the lock would be
+   * refused as a stale object.
+   */
+  @Test
+  void theLotIsNotLoadedBeforeItsRowIsLocked() {
+    lotBelongsToItsProduct();
+    assertThatThrownBy(() -> service.assertReservedConsumption(pieceId, workOrder))
+        .isInstanceOf(StockUnitHeldException.class);
+
+    verify(batches).findByIdAndTenantIdForUpdate(lotId, tenant);
+    verify(batches, never()).findByTenantIdAndIdInAndIsActiveTrue(any(), anyCollection());
+  }
+
+  @Test
+  void aLotThatChangedProductWhileItsLockWasTakenIsRefused() {
+    when(batches.findProductIdsByTenantIdAndIdInAndIsActiveTrue(eq(tenant), anyCollection()))
+        .thenReturn(List.of(product), List.of(UUID.randomUUID()));
+
+    assertThatThrownBy(() -> service.assertReservedConsumption(pieceId, workOrder))
+        .isInstanceOf(ObjectOptimisticLockingFailureException.class);
+
+    verify(allocations, never())
+        .findByTenantIdAndStockUnitIdInAndStatus(any(), anyCollection(), any());
+  }
+
   @Test
   void unrelatedWorkOrderCannotUseTheReservedStatusAsAuthority() {
+    lotBelongsToItsProduct();
     assertThatThrownBy(() -> service.assertReservedConsumption(pieceId, workOrder))
         .isInstanceOf(StockUnitHeldException.class);
   }
 
   @Test
   void anotherWorkOrdersLinkIsRefused() {
+    lotBelongsToItsProduct();
     when(allocations.findByTenantIdAndStockUnitIdInAndStatus(eq(tenant), anyCollection(), any()))
         .thenReturn(List.of(workOrderLink(UUID.randomUUID())));
     assertThatThrownBy(() -> service.assertReservedConsumption(pieceId, workOrder))
@@ -89,6 +122,7 @@ class StockUnitOwnershipServiceTest {
 
   @Test
   void salesAllocationCannotBeConsumedEvenWithAMatchingWorkOrderIdentifier() {
+    lotBelongsToItsProduct();
     var allocation =
         StockUnitAllocation.allocate(
             pieceId,

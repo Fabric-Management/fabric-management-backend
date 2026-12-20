@@ -14,6 +14,13 @@ import com.fabricmanagement.platform.organization.domain.OrganizationType;
 import com.fabricmanagement.platform.user.domain.SystemUser;
 import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.product.fabric.app.bootstrap.FabricCatalogueSeeder;
+import com.fabricmanagement.production.core.batch.app.BatchService;
+import com.fabricmanagement.production.core.batch.domain.ReservationStatus;
+import com.fabricmanagement.production.core.workorder.app.WorkOrderMaterialQueryService;
+import com.fabricmanagement.production.core.workorder.dto.WorkOrderMaterialDtos.LotStockUnitChoiceDto;
+import com.fabricmanagement.production.core.workorder.dto.WorkOrderMaterialDtos.LotStockUnitChoicesDto;
+import com.fabricmanagement.production.core.workorder.dto.WorkOrderMaterialDtos.ReservedStockUnitDto;
+import com.fabricmanagement.production.core.workorder.dto.WorkOrderMaterialDtos.WorkOrderStockReservationDto;
 import com.fabricmanagement.sales.orderintake.app.OrderIntakeAvailabilityService;
 import com.fabricmanagement.sales.orderintake.app.OrderIntakeProductSearchService;
 import com.fabricmanagement.sales.orderintake.app.OrderIntakeStockPreviewService;
@@ -26,16 +33,22 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -50,7 +63,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * The colour/stock demo through the real playground provisioning chain (register-first PLAYGROUND
  * signup → demo transactions → {@link SalesQuoteDemoSeeder}), verified in the database rather than
  * through mocks: this is the run that silently rolled back while the unit test stayed green. Covers
- * the seed itself, the numbers the order form reads, and a replay.
+ * the seed itself, the numbers the order form reads, and a replay. A dyehouse company also gets the
+ * playground's one hard hold, eight named rolls of {@code LOT-24020} reserved for a sent dyeing
+ * order (QC-STOP-2 A12); a company without a dyehouse manager keeps that lot wholly free.
  *
  * <p>Runs on the real application role: the primary datasource is {@code fabric_app} (NOSUPERUSER,
  * NOBYPASSRLS), so every read and write goes through row-level security exactly as in the running
@@ -111,6 +126,8 @@ class SalesQuoteDemoSeedIT {
   @Autowired private OrderIntakeAvailabilityService availabilityService;
   @Autowired private OrderIntakeProductSearchService productSearch;
   @Autowired private OrderIntakeStockPreviewService stockPreview;
+  @Autowired private WorkOrderMaterialQueryService workOrderMaterials;
+  @Autowired private BatchService batchService;
   @Autowired private JdbcTemplate jdbc;
 
   @MockitoBean private NotificationService notificationService;
@@ -215,10 +232,231 @@ class SalesQuoteDemoSeedIT {
     assertFabricWidthExamples(tenant);
     assertFabricArticles(tenant);
 
-    // Replay: same colours, lots, pieces, partner codes, quotes and reservations.
+    // QC-STOP-2 §6 scenario 4: a spinning company has no dyehouse manager, so the dyeing order
+    // step writes nothing. LOT-24020 keeps all eighteen rolls free and carries no hold of any kind.
+    UUID ecruLot = lotId(tenant, "LOT-24020");
+    assertThat(
+            count(
+                "SELECT count(*) FROM common_user.common_user"
+                    + " WHERE tenant_id = ? AND first_name = 'Dylan' AND last_name = 'Hue'",
+                tenant))
+        .isZero();
+    assertThat(demoDyeingOrders(tenant)).isEmpty();
+    assertThat(
+            count(
+                "SELECT count(*) FROM production.production_execution_batch_reservation"
+                    + " WHERE tenant_id = ? AND batch_id = ?",
+                tenant,
+                ecruLot))
+        .isZero();
+    assertThat(freeRolls(tenant, ecruLot, 3).total()).isEqualTo(18);
+
+    // Replay: same colours, lots, pieces, partner codes, quotes, reservations, work orders and
+    // unit links.
     Map<String, Long> before = counts(tenant);
     TenantContext.executeInTenantContext(tenant, () -> salesQuoteDemoSeeder.seedFor(tenant));
     assertThat(counts(tenant)).isEqualTo(before);
+  }
+
+  /**
+   * QC-STOP-2 A12 (§6 scenario 4, EXE-D-006): a playground company with a dyehouse gets one hard
+   * hold, made through a real owner. A sent, standalone dyeing order holds rolls PM-24020-01 to
+   * PM-24020-08 of LOT-24020 by naming them (8 × 25 m = 200 m). The reservation is recorded as
+   * Dylan Hue's and the order has no planner assigned, so a withdrawal is routed to him. The other
+   * ten rolls are free by the picker's own paged read, and the lot carries no quantity-only hold. A
+   * replay leaves the order, the reservation and every roll as they are, also after a visitor has
+   * released the reservation.
+   */
+  @Test
+  void dyehousePlaygroundHoldsEightNamedRollsForItsSentDyeingOrder_andReplayLeavesThemAlone() {
+    UUID tenant = signup(SignupIntent.PLAYGROUND, OrganizationType.DYER_FINISHER);
+    awaitBackgroundEventsSettled(tenant);
+
+    // Exactly one demo persona of that name: the user UserSeeder created, not a namesake.
+    List<UUID> dylans =
+        jdbc.queryForList(
+            "SELECT id FROM common_user.common_user"
+                + " WHERE tenant_id = ? AND first_name = 'Dylan' AND last_name = 'Hue'"
+                + " AND is_active AND deleted_at IS NULL AND demo_seed",
+            UUID.class,
+            tenant);
+    assertThat(dylans).hasSize(1);
+    UUID dylan = dylans.getFirst();
+    UUID lot = lotId(tenant, "LOT-24020");
+    Map<String, UUID> rolls = rollsByBarcode(tenant, lot);
+    assertThat(rolls).hasSize(18);
+    Set<UUID> expectedHeld =
+        DyeingOrderDemoSeeder.HELD_BARCODES.stream().map(rolls::get).collect(Collectors.toSet());
+    assertThat(expectedHeld).hasSize(8).doesNotContainNull();
+
+    // The order: one, standalone, dyeing, sent, for the lot's article and 200 m.
+    List<Map<String, Object>> orders = demoDyeingOrders(tenant);
+    assertThat(orders).hasSize(1);
+    Map<String, Object> order = orders.getFirst();
+    UUID orderId = (UUID) order.get("id");
+    assertThat(order)
+        .containsEntry("status", "SENT")
+        .containsEntry("module_type", "DYEING")
+        .containsEntry("unit", "M");
+    assertThat(order.get("sales_order_id")).isNull();
+    assertThat(order.get("sales_order_line_id")).isNull();
+    assertThat((BigDecimal) order.get("planned_qty")).isEqualByComparingTo("200");
+    assertThat(order.get("output_product_id"))
+        .isEqualTo(
+            jdbc.queryForObject(
+                "SELECT product_id FROM production.production_execution_batch WHERE id = ?",
+                UUID.class,
+                lot));
+    assertThat((String) order.get("notes")).contains("LOT-24020", "Navy", "NAVY-01");
+    // No planner is recorded as its owner: EXE-D-004 then tells the reservation maker.
+    assertThat(
+            count(
+                "SELECT count(*) FROM production.prod_work_order_assignee"
+                    + " WHERE tenant_id = ? AND work_order_id = ?",
+                tenant,
+                orderId))
+        .isZero();
+
+    // The reservation: one, by unit selection, active, 200 m of this lot.
+    List<Map<String, Object>> reservations =
+        jdbc.queryForList(
+            "SELECT id, batch_id, reference_type, status, unit, unit_selection, reserved_quantity,"
+                + " consumed_quantity FROM production.production_execution_batch_reservation"
+                + " WHERE tenant_id = ? AND reference_id = ?",
+            tenant,
+            orderId);
+    assertThat(reservations).hasSize(1);
+    Map<String, Object> reservation = reservations.getFirst();
+    UUID reservationId = (UUID) reservation.get("id");
+    assertThat(reservation)
+        .containsEntry("batch_id", lot)
+        .containsEntry("reference_type", "WORK_ORDER")
+        .containsEntry("status", "ACTIVE")
+        .containsEntry("unit", "M")
+        .containsEntry("unit_selection", true);
+    assertThat((BigDecimal) reservation.get("reserved_quantity")).isEqualByComparingTo("200");
+    assertThat((BigDecimal) reservation.get("consumed_quantity")).isEqualByComparingTo("0");
+
+    // Exact ownership: eight distinct links, one per named roll, 25 m each, made by Dylan Hue.
+    List<Map<String, Object>> links =
+        jdbc.queryForList(
+            "SELECT s.barcode, a.stock_unit_id, a.status, a.owner_type, a.work_order_id,"
+                + " a.allocated_by, a.quantity, a.unit, s.status AS roll_status"
+                + " FROM production.stock_unit_allocation a"
+                + " JOIN production.stock_unit s ON s.id = a.stock_unit_id"
+                + " WHERE a.tenant_id = ? AND a.batch_reservation_id = ? ORDER BY s.barcode",
+            tenant,
+            reservationId);
+    assertThat(links)
+        .extracting(link -> (String) link.get("barcode"))
+        .containsExactlyElementsOf(DyeingOrderDemoSeeder.HELD_BARCODES);
+    assertThat(links)
+        .extracting(link -> (UUID) link.get("stock_unit_id"))
+        .doesNotHaveDuplicates()
+        .containsExactlyInAnyOrderElementsOf(expectedHeld);
+    assertThat(links)
+        .allSatisfy(
+            link -> {
+              assertThat(link)
+                  .containsEntry("status", "ACTIVE")
+                  .containsEntry("owner_type", "WORK_ORDER")
+                  .containsEntry("work_order_id", orderId)
+                  .containsEntry("allocated_by", dylan)
+                  .containsEntry("unit", "M")
+                  .containsEntry("roll_status", "RESERVED");
+              assertThat((BigDecimal) link.get("quantity")).isEqualByComparingTo("25");
+            });
+    // Nothing else holds a roll of this lot.
+    assertThat(activeLinksOfLot(tenant, lot)).isEqualTo(8);
+
+    // The same through the read the materials page and the API evidence use.
+    List<WorkOrderStockReservationDto> heldReads =
+        TenantContext.executeInTenantContext(
+            tenant, () -> workOrderMaterials.reservationsOfWorkOrder(orderId));
+    assertThat(heldReads).hasSize(1);
+    WorkOrderStockReservationDto held = heldReads.getFirst();
+    assertThat(held.reservationId()).isEqualTo(reservationId);
+    assertThat(held.reservedBy()).isEqualTo(dylan);
+    assertThat(held.batchCode()).isEqualTo("LOT-24020");
+    assertThat(held.status()).isEqualTo(ReservationStatus.ACTIVE);
+    assertThat(held.unit()).isEqualTo("M");
+    assertThat(held.reservedQuantity()).isEqualByComparingTo("200");
+    assertThat(held.remainingQuantity()).isEqualByComparingTo("200");
+    assertThat(held.units())
+        .extracting(ReservedStockUnitDto::barcode)
+        .containsExactlyInAnyOrderElementsOf(DyeingOrderDemoSeeder.HELD_BARCODES);
+    Set<UUID> heldIds =
+        held.units().stream().map(ReservedStockUnitDto::stockUnitId).collect(Collectors.toSet());
+    assertThat(heldIds).isEqualTo(expectedHeld);
+
+    // The free remainder, read as the picker pages it (three to a page): rolls 09 to 18, disjoint
+    // from the held eight, and together they account for all eighteen rolls of the lot.
+    FreeRolls free = freeRolls(tenant, lot, 3);
+    assertThat(free.total()).isEqualTo(10);
+    assertThat(free.pages()).isEqualTo(4);
+    assertThat(free.barcodes())
+        .containsExactlyElementsOf(
+            IntStream.rangeClosed(9, 18)
+                .mapToObj(index -> String.format("PM-24020-%02d", index))
+                .toList());
+    assertThat(free.ids()).hasSize(10).doesNotContainAnyElementsOf(heldIds);
+    Set<UUID> accountedFor = new HashSet<>(heldIds);
+    accountedFor.addAll(free.ids());
+    assertThat(accountedFor).isEqualTo(Set.copyOf(rolls.values()));
+
+    // No quantity-only hold: the lot's reserved counter is exactly what the named rolls hold.
+    Map<String, Object> lotRow =
+        jdbc.queryForMap(
+            "SELECT quantity, reserved_quantity FROM production.production_execution_batch"
+                + " WHERE id = ?",
+            lot);
+    assertThat((BigDecimal) lotRow.get("quantity")).isEqualByComparingTo("450");
+    assertThat((BigDecimal) lotRow.get("reserved_quantity")).isEqualByComparingTo("200");
+    assertThat(quantityOnlyHolds(tenant, lot)).isZero();
+
+    // Replay after an ordinary seed: no second order, reservation or link; same ownership.
+    Map<String, Long> countsBefore = counts(tenant);
+    List<String> ownershipBefore = dyeingOrderOwnership(tenant, lot);
+    TenantContext.executeInTenantContext(tenant, () -> salesQuoteDemoSeeder.seedFor(tenant));
+    assertThat(counts(tenant)).isEqualTo(countsBefore);
+    assertThat(dyeingOrderOwnership(tenant, lot)).isEqualTo(ownershipBefore);
+
+    // A visitor releases the reservation: all eighteen rolls are free again.
+    TenantContext.executeInTenantContext(
+        tenant,
+        () -> {
+          TenantContext.setCurrentUserId(dylan);
+          batchService.releaseReservation(lot, reservationId);
+        });
+    FreeRolls afterRelease = freeRolls(tenant, lot, 3);
+    assertThat(afterRelease.total()).isEqualTo(18);
+    assertThat(afterRelease.pages()).isEqualTo(6);
+    assertThat(afterRelease.ids()).isEqualTo(Set.copyOf(rolls.values()));
+    assertThat(activeLinksOfLot(tenant, lot)).isZero();
+
+    // Replay after the release: the order exists, so nothing is taken back or made again.
+    Map<String, Long> countsAfterRelease = counts(tenant);
+    List<String> ownershipAfterRelease = dyeingOrderOwnership(tenant, lot);
+    TenantContext.executeInTenantContext(tenant, () -> salesQuoteDemoSeeder.seedFor(tenant));
+    assertThat(counts(tenant)).isEqualTo(countsAfterRelease);
+    assertThat(dyeingOrderOwnership(tenant, lot)).isEqualTo(ownershipAfterRelease);
+    List<Map<String, Object>> ordersAfterReplays = demoDyeingOrders(tenant);
+    assertThat(ordersAfterReplays).hasSize(1);
+    assertThat(ordersAfterReplays.getFirst())
+        .containsEntry("id", orderId)
+        .containsEntry("status", "SENT");
+    assertThat(
+            jdbc.queryForList(
+                "SELECT status FROM production.production_execution_batch_reservation"
+                    + " WHERE tenant_id = ? AND reference_id = ?",
+                String.class,
+                tenant,
+                orderId))
+        .containsExactly("CANCELLED");
+    assertThat(activeLinksOfLot(tenant, lot)).isZero();
+    assertThat(freeRolls(tenant, lot, 3).total()).isEqualTo(18);
+    assertThat(quantityOnlyHolds(tenant, lot)).isZero();
+    awaitBackgroundEventsSettled(tenant);
   }
 
   @Test
@@ -451,13 +689,17 @@ class SalesQuoteDemoSeedIT {
   }
 
   private UUID signup(SignupIntent intent) {
+    return signup(intent, OrganizationType.SPINNER);
+  }
+
+  private UUID signup(SignupIntent intent, OrganizationType organizationType) {
     String suffix = UUID.randomUUID().toString().substring(0, 8);
     return onboardingService
         .createVerifiedSelfServiceTenant(
             PendingSignupFixtures.pendingSignup(
                 "Colour Playground " + suffix,
                 "CPG" + suffix,
-                OrganizationType.SPINNER,
+                organizationType,
                 "Demo",
                 "Prospect",
                 "colour-playground-" + suffix + "@example.com",
@@ -557,7 +799,143 @@ class SalesQuoteDemoSeedIT {
             "SELECT count(*) FROM production.production_execution_batch_reservation"
                 + " WHERE tenant_id = ?",
             tenant));
+    counts.put(
+        "workOrders",
+        count("SELECT count(*) FROM production.prod_work_order WHERE tenant_id = ?", tenant));
+    counts.put(
+        "unitLinks",
+        count("SELECT count(*) FROM production.stock_unit_allocation WHERE tenant_id = ?", tenant));
     return counts;
+  }
+
+  // ── QC-STOP-2 A12 helpers ────────────────────────────────────────────────────
+
+  private UUID lotId(UUID tenant, String batchCode) {
+    return jdbc.queryForObject(
+        "SELECT id FROM production.production_execution_batch"
+            + " WHERE tenant_id = ? AND batch_code = ?",
+        UUID.class,
+        tenant,
+        batchCode);
+  }
+
+  private Map<String, UUID> rollsByBarcode(UUID tenant, UUID lot) {
+    Map<String, UUID> byBarcode = new HashMap<>();
+    for (Map<String, Object> row :
+        jdbc.queryForList(
+            "SELECT barcode, id FROM production.stock_unit"
+                + " WHERE tenant_id = ? AND batch_id = ? AND is_active",
+            tenant,
+            lot)) {
+      byBarcode.put((String) row.get("barcode"), (UUID) row.get("id"));
+    }
+    return byBarcode;
+  }
+
+  /** The demo dyeing order(s) of a company, found by the stable reference in the description. */
+  private List<Map<String, Object>> demoDyeingOrders(UUID tenant) {
+    return jdbc.queryForList(
+        "SELECT id, work_order_number, status, module_type, output_product_id, sales_order_id,"
+            + " sales_order_line_id, planned_qty, unit, notes FROM production.prod_work_order"
+            + " WHERE tenant_id = ? AND notes LIKE ? ORDER BY created_at, id",
+        tenant,
+        DyeingOrderDemoSeeder.ORDER_REFERENCE + "%");
+  }
+
+  private long activeLinksOfLot(UUID tenant, UUID lot) {
+    return count(
+        "SELECT count(*) FROM production.stock_unit_allocation"
+            + " WHERE tenant_id = ? AND batch_id = ? AND status = 'ACTIVE'",
+        tenant,
+        lot);
+  }
+
+  /** Open reservations of the lot that hold a quantity without naming a unit. */
+  private long quantityOnlyHolds(UUID tenant, UUID lot) {
+    return count(
+        "SELECT count(*) FROM production.production_execution_batch_reservation r"
+            + " WHERE r.tenant_id = ? AND r.batch_id = ?"
+            + " AND r.status IN ('ACTIVE', 'PARTIALLY_CONSUMED')"
+            + " AND (r.unit_selection = false OR NOT EXISTS ("
+            + "SELECT 1 FROM production.stock_unit_allocation a"
+            + " WHERE a.batch_reservation_id = r.id))",
+        tenant,
+        lot);
+  }
+
+  /**
+   * The demo order with its reservations, its unit links and the state of every roll of the lot, as
+   * comparable rows: what a replay must leave exactly as it is.
+   */
+  private List<String> dyeingOrderOwnership(UUID tenant, UUID lot) {
+    String reference = DyeingOrderDemoSeeder.ORDER_REFERENCE + "%";
+    List<String> rows = new ArrayList<>();
+    rows.addAll(
+        jdbc.queryForList(
+            "SELECT 'order|' || w.id || '|' || w.status FROM production.prod_work_order w"
+                + " WHERE w.tenant_id = ? AND w.notes LIKE ? ORDER BY w.id",
+            String.class,
+            tenant,
+            reference));
+    rows.addAll(
+        jdbc.queryForList(
+            "SELECT 'reservation|' || r.id || '|' || r.status || '|' || r.reserved_quantity"
+                + " || '|' || r.unit_selection"
+                + " FROM production.production_execution_batch_reservation r"
+                + " JOIN production.prod_work_order w ON w.id = r.reference_id"
+                + " WHERE r.tenant_id = ? AND w.notes LIKE ? ORDER BY r.id",
+            String.class,
+            tenant,
+            reference));
+    rows.addAll(
+        jdbc.queryForList(
+            "SELECT 'link|' || s.barcode || '|' || a.id || '|' || a.stock_unit_id || '|'"
+                + " || a.status || '|' || a.allocated_by || '|' || a.quantity"
+                + " FROM production.stock_unit_allocation a"
+                + " JOIN production.stock_unit s ON s.id = a.stock_unit_id"
+                + " JOIN production.prod_work_order w ON w.id = a.work_order_id"
+                + " WHERE a.tenant_id = ? AND w.notes LIKE ? ORDER BY s.barcode, a.id",
+            String.class,
+            tenant,
+            reference));
+    rows.addAll(
+        jdbc.queryForList(
+            "SELECT 'roll|' || s.barcode || '|' || s.status FROM production.stock_unit s"
+                + " WHERE s.tenant_id = ? AND s.batch_id = ? ORDER BY s.barcode",
+            String.class,
+            tenant,
+            lot));
+    return rows;
+  }
+
+  /** Every page of the lot's free-unit read at one page size, as the picker pages through it. */
+  private FreeRolls freeRolls(UUID tenant, UUID lot, int pageSize) {
+    List<LotStockUnitChoiceDto> units = new ArrayList<>();
+    int pages = 0;
+    LotStockUnitChoicesDto page;
+    do {
+      int number = pages++;
+      page =
+          TenantContext.executeInTenantContext(
+              tenant,
+              () ->
+                  workOrderMaterials.reservableUnits(lot, null, PageRequest.of(number, pageSize)));
+      assertThat(page.capability().allowed())
+          .as("free-unit read of the lot, page %s", number)
+          .isTrue();
+      units.addAll(page.content());
+    } while (pages < page.totalPages());
+    return new FreeRolls(units, pages, page.totalElements());
+  }
+
+  private record FreeRolls(List<LotStockUnitChoiceDto> units, int pages, long total) {
+    Set<UUID> ids() {
+      return units.stream().map(LotStockUnitChoiceDto::id).collect(Collectors.toSet());
+    }
+
+    List<String> barcodes() {
+      return units.stream().map(LotStockUnitChoiceDto::barcode).toList();
+    }
   }
 
   private long count(String sql, Object... args) {

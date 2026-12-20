@@ -228,7 +228,10 @@ public class BatchOperationsService {
         request.getDelta(),
         request.getReason());
 
-    Batch batch = loadBatch(batchId, tenantId);
+    // ADR-0011 Amendment 3 §A (QC-STOP-2 R5): a lot with stock units changes only through its
+    // units. Checked under the lot lock and before anything changes.
+    Batch batch = unitLedger.lockLot(tenantId, batchId);
+    unitLedger.assertQuantityPathAllowed(tenantId, batch);
     batch.adjustQuantity(request.getDelta());
 
     Batch saved = batchRepository.save(batch);

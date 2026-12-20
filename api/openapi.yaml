@@ -32612,7 +32612,9 @@ paths:
       - Batch
   /api/v1/production/batches/{id}/adjust:
     post:
-      description: "Adjusts the available quantity of a batch (cycle counting, discrepancies)."
+      description: "Adjusts the quantity of a lot that has no stock units (cycle counting,\
+        \ discrepancies). A lot with stock units is refused with BATCH_TRACKED_BY_UNIT\
+        \ (409): it changes only through its units."
       operationId: adjust
       parameters:
       - in: path
@@ -34610,7 +34612,9 @@ paths:
       - Batch
   /api/v1/production/batches/{id}/waste:
     post:
-      description: Records a quantity of the batch as waste.
+      description: "Records a quantity of a lot that has no stock units as waste.\
+        \ A lot with stock units is refused with BATCH_TRACKED_BY_UNIT (409): its\
+        \ waste is recorded against the unit it came from."
       operationId: recordWaste
       parameters:
       - in: path
@@ -40419,6 +40423,7 @@ paths:
           - QUALITY_TEST
           - SHIPMENT_DISPATCH
           - SHIPMENT_RETURN
+          - DISPOSAL
       - in: query
         name: pageable
         required: true
@@ -78080,8 +78085,8 @@ components:
             when available.
         availableQuantity:
           type: number
-          description: Calculated available quantity (quantity - reserved - consumed
-            - waste)
+          description: Physically present and not reserved (quantity - consumed -
+            dispatched - disposed - reserved)
         batchCode:
           type: string
           description: Internal unique batch code/lot number
@@ -78106,6 +78111,12 @@ components:
           type: string
           format: date-time
           description: Creation timestamp
+        dispatchedQuantity:
+          type: number
+          description: Gross quantity that left on outbound shipments
+        disposedQuantity:
+          type: number
+          description: Unused stock that was physically destroyed
         expiryDate:
           type: string
           format: date-time
@@ -78212,7 +78223,8 @@ components:
           description: Waste percentage calculated automatically
         wasteQuantity:
           type: number
-          description: Quantity declared as waste
+          description: "Process loss: the part of the consumed quantity recorded as\
+            \ waste"
         yarnSpecs:
           $ref: "#/components/schemas/YarnAttributes"
           description: Detailed specifications for YARN batches. Null for other product
@@ -90743,6 +90755,7 @@ components:
           - QUALITY_TEST
           - SHIPMENT_DISPATCH
           - SHIPMENT_RETURN
+          - DISPOSAL
         uid:
           type: string
         unit:

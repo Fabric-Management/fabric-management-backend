@@ -391,7 +391,7 @@ public class StockAvailabilityQueryService {
   }
 
   private Fallback fallback(Batch batch, PrimaryMeasure measure) {
-    BigDecimal quantity = batch.getQuantity().subtract(batch.getConsumedQuantity());
+    BigDecimal quantity = batch.getPhysicalRemainingQuantity();
     var canonical = primaryMeasureService.toCanonical(quantity, batch.getUnit(), measure);
     if (canonical.isEmpty()) {
       UnitMismatch mismatch =
