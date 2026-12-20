@@ -560,7 +560,10 @@ public class BatchService {
         request.getQuantity(),
         request.getWasteCategory());
 
-    Batch batch = loadBatchWithLock(batchId, tenantId);
+    // ADR-0011 Amendment 3 §A (QC-STOP-2 R5): waste of a lot with stock units is recorded against
+    // the unit it came from. Checked under the lot lock and before anything changes.
+    Batch batch = unitLedger.lockLot(tenantId, batchId);
+    unitLedger.assertQuantityPathAllowed(tenantId, batch);
     batch.recordWaste(request.getQuantity());
 
     Batch saved = batchRepository.save(batch);

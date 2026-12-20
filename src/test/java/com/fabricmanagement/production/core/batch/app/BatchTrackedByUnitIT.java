@@ -5,23 +5,28 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fabricmanagement.common.infrastructure.web.LocalizationContext;
 import com.fabricmanagement.product.core.domain.ProductType;
+import com.fabricmanagement.production.core.batch.domain.WasteCategory;
 import com.fabricmanagement.production.core.batch.domain.exception.BatchTrackedByUnitException;
+import com.fabricmanagement.production.core.batch.dto.AdjustmentRequest;
 import com.fabricmanagement.production.core.batch.dto.BlendParentRequest;
 import com.fabricmanagement.production.core.batch.dto.ConsumeRequest;
 import com.fabricmanagement.production.core.batch.dto.CreateBlendedBatchRequest;
+import com.fabricmanagement.production.core.batch.dto.RecordWasteRequest;
 import com.fabricmanagement.production.core.batch.dto.ReserveRequest;
 import com.fabricmanagement.production.core.workorder.domain.WorkOrderStatus;
 import com.fabricmanagement.production.testsupport.UnitStockITSupport;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
- * Quantity-only reservation, both forms of quantity consumption and blending refuse a lot that has
- * stock units; a lot tracked by quantity alone keeps those paths (QC-STOP-1 A1).
+ * Quantity-only reservation, both forms of quantity consumption, blending, stock adjustment and
+ * waste refuse a lot that has stock units; a lot tracked by quantity alone keeps those paths
+ * (QC-STOP-1 A1; stock adjustment and waste: QC-STOP-2 R5).
  */
 class BatchTrackedByUnitIT extends UnitStockITSupport {
 
@@ -113,6 +118,54 @@ class BatchTrackedByUnitIT extends UnitStockITSupport {
           .isEqualByComparingTo("0");
       assertThat((BigDecimal) lotCounters(parent).get("quantity")).isEqualByComparingTo("500");
     }
+  }
+
+  @Test
+  void stockAdjustmentAndWasteAreRefusedForALotWithUnitsAndChangeNothing() {
+    Lot lot = releasedLot("250", "250");
+    UUID order = workOrder(WorkOrderStatus.IN_PROGRESS);
+    UUID reservation =
+        unitReservations.reserve(order, lot.id(), List.of(lot.bale(0)), null).reservationId();
+    consumptions.consumeFromStockUnit(order, lot.bale(0), new BigDecimal("60"), reservation);
+    Map<String, Object> before = stockSnapshot(lot.id());
+
+    assertTrackedByUnit(() -> operations.adjust(lot.id(), adjustment("-20")));
+    assertTrackedByUnit(() -> operations.adjust(lot.id(), adjustment("20")));
+    assertTrackedByUnit(() -> batches.recordWaste(lot.id(), waste("5")));
+
+    assertThat(stockSnapshot(lot.id())).isEqualTo(before);
+    assertThat((BigDecimal) lotCounters(lot.id()).get("quantity")).isEqualByComparingTo("500");
+  }
+
+  @Test
+  void aLotTrackedByQuantityAloneKeepsStockAdjustmentAndWaste() {
+    UUID lotId = quantityLot("500");
+    batches.consume(lotId, consume("40", null));
+
+    operations.adjust(lotId, adjustment("-20"));
+    batches.recordWaste(lotId, waste("5"));
+
+    assertThat((BigDecimal) lotCounters(lotId).get("quantity")).isEqualByComparingTo("480");
+    assertThat(
+            systemJdbc.queryForObject(
+                "SELECT waste_quantity FROM production.production_execution_batch WHERE id = ?",
+                BigDecimal.class,
+                lotId))
+        .isEqualByComparingTo("5");
+  }
+
+  private static AdjustmentRequest adjustment(String delta) {
+    return AdjustmentRequest.builder()
+        .delta(new BigDecimal(delta))
+        .reason("Cycle count at the fibre store")
+        .build();
+  }
+
+  private static RecordWasteRequest waste(String quantity) {
+    return RecordWasteRequest.builder()
+        .quantity(new BigDecimal(quantity))
+        .wasteCategory(WasteCategory.NORMAL_PRODUCTION)
+        .build();
   }
 
   /** A released lot that has no stock unit: the shape the quantity paths are still for. */

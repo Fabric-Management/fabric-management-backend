@@ -252,7 +252,10 @@ public class BatchController {
   @PostMapping("/{id}/waste")
   @Operation(
       summary = "Record Batch Waste",
-      description = "Records a quantity of the batch as waste.")
+      description =
+          "Records a quantity of a lot that has no stock units as waste. A lot with stock units"
+              + " is refused with BATCH_TRACKED_BY_UNIT (409): its waste is recorded against the"
+              + " unit it came from.")
   @PreAuthorize("@auth.can(authentication, 'products', 'write')")
   public ResponseEntity<ApiResponse<BatchDto>> recordWaste(
       @PathVariable UUID id, @Valid @RequestBody RecordWasteRequest request) {
@@ -265,7 +268,10 @@ public class BatchController {
   @PostMapping("/{id}/adjust")
   @Operation(
       summary = "Adjust Batch Inventory",
-      description = "Adjusts the available quantity of a batch (cycle counting, discrepancies).")
+      description =
+          "Adjusts the quantity of a lot that has no stock units (cycle counting, discrepancies)."
+              + " A lot with stock units is refused with BATCH_TRACKED_BY_UNIT (409): it changes"
+              + " only through its units.")
   @PreAuthorize("@auth.can(authentication, 'products', 'write')")
   public ResponseEntity<ApiResponse<BatchDto>> adjust(
       @PathVariable UUID id, @Valid @RequestBody AdjustmentRequest request) {
