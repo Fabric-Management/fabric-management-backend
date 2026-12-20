@@ -55,6 +55,10 @@ import lombok.Setter;
 @NoArgsConstructor
 @AllArgsConstructor
 public class Batch extends BaseEntity {
+  @Setter(lombok.AccessLevel.NONE)
+  @Enumerated(EnumType.STRING)
+  @Column(name = "tracking_mode", nullable = false, updatable = false, length = 8)
+  private BatchTrackingMode trackingMode;
 
   @Column(name = "product_id", nullable = false)
   private UUID productId;
@@ -164,6 +168,7 @@ public class Batch extends BaseEntity {
    */
   public static Batch create(CreateBatchCommand cmd) {
     Batch batch = new Batch();
+    batch.trackingMode = cmd.trackingMode();
     batch.setTenantId(cmd.tenantId());
     batch.setProductId(cmd.productId());
     batch.setColorId(cmd.colorId());
@@ -196,45 +201,6 @@ public class Batch extends BaseEntity {
       throw new BatchDomainException("Amount to add must be positive");
     }
     this.quantity = this.quantity.add(amount);
-  }
-
-  /**
-   * @deprecated Use {@link #create(CreateBatchCommand)} instead. This overload is kept for backward
-   *     compatibility during migration and will be removed.
-   */
-  @Deprecated(forRemoval = true)
-  public static Batch create(
-      UUID tenantId,
-      UUID productId,
-      ProductType productType,
-      String batchCode,
-      String supplierBatchCode,
-      BigDecimal quantity,
-      String unit,
-      Instant productionDate,
-      Instant expiryDate,
-      UUID locationId,
-      UUID qualityStandardId,
-      String remarks,
-      java.util.Map<String, Object> attributes) {
-    return create(
-        new CreateBatchCommand(
-            tenantId,
-            productId,
-            productType,
-            batchCode,
-            supplierBatchCode,
-            quantity,
-            unit,
-            productionDate,
-            expiryDate,
-            locationId,
-            qualityStandardId,
-            remarks,
-            attributes,
-            null,
-            null,
-            null));
   }
 
   /** Assign or clear the tenant color-card identity for this batch. */

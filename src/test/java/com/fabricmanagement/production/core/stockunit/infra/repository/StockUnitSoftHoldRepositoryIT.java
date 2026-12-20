@@ -13,6 +13,7 @@ import com.fabricmanagement.product.core.infra.repository.ProductRepository;
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
 import com.fabricmanagement.production.core.stockunit.domain.PackageType;
 import com.fabricmanagement.production.core.stockunit.domain.QualityDisposition;
@@ -173,6 +174,7 @@ class StockUnitSoftHoldRepositoryIT extends AbstractIntegrationTest {
   private Batch batch(Product product, String code, UUID ownerTenantId) {
     Batch batch =
         Batch.builder()
+            .trackingMode(BatchTrackingMode.UNIT)
             .productId(product.getId())
             .productType(product.getProductType())
             .batchCode(code + "-" + UUID.randomUUID().toString().substring(0, 8))

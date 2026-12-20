@@ -27,6 +27,7 @@ import com.fabricmanagement.product.fiber.infra.repository.FiberRepository;
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.CreateBatchCommand;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
 import com.fabricmanagement.production.core.stockunit.domain.PackageType;
@@ -327,6 +328,7 @@ class WalkingSkeletonIT {
     Batch rawBatch1 =
         Batch.create(
             new CreateBatchCommand(
+                BatchTrackingMode.QUANTITY,
                 tenantId,
                 fiberProductId1,
                 ProductType.FIBER,
@@ -366,6 +368,7 @@ class WalkingSkeletonIT {
     Batch rawBatch2 =
         Batch.create(
             new CreateBatchCommand(
+                BatchTrackingMode.QUANTITY,
                 tenantId,
                 fiberProductId2,
                 ProductType.FIBER,

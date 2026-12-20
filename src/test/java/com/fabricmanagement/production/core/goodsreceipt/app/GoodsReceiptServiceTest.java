@@ -96,6 +96,28 @@ class GoodsReceiptServiceTest {
   }
 
   @Test
+  void aBatchReceiptRequiresAUnitLotBeforeConfirmation() {
+    UUID lot = UUID.randomUUID();
+    GoodsReceipt draft =
+        GoodsReceipt.builder()
+            .receiptNumber("GR-BATCH-1")
+            .sourceType(GoodsReceiptSourceType.BATCH)
+            .sourceId(lot)
+            .status(GoodsReceiptStatus.DRAFT)
+            .build();
+    when(receiptRepository.findById(any())).thenReturn(Optional.of(draft));
+    when(itemRepository.findByGoodsReceiptIdAndIsActiveTrueOrderBySequenceNoAsc(any()))
+        .thenReturn(
+            List.of(
+                GoodsReceiptItem.builder().barcode("BALE-1").netWeight(BigDecimal.TEN).build()));
+    when(batchQueryService.acceptsStockUnits(lot)).thenReturn(false);
+    assertThatThrownBy(() -> service.confirmGoodsReceipt(UUID.randomUUID()))
+        .isInstanceOf(GoodsReceiptDomainException.class)
+        .hasMessageContaining("unit-tracked");
+    assertThat(draft.getStatus()).isEqualTo(GoodsReceiptStatus.DRAFT);
+  }
+
+  @Test
   void purchaseReceiptConfirmRechecksReceivability() {
     GoodsReceipt draft =
         GoodsReceipt.builder()

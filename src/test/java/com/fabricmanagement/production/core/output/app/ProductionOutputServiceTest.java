@@ -11,6 +11,7 @@ import com.fabricmanagement.product.core.api.facade.ProductFacade;
 import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
 import com.fabricmanagement.production.core.output.domain.ProductionOutputItem;
 import com.fabricmanagement.production.core.output.domain.ProductionOutputRecord;
@@ -54,6 +55,38 @@ class ProductionOutputServiceTest {
   }
 
   @Test
+  void aQuantityLotCannotReceiveBarcodedOutput() {
+    var record =
+        ProductionOutputRecord.create(
+            TENANT_ID,
+            UUID.randomUUID(),
+            "WO-101",
+            BATCH_ID,
+            UUID.randomUUID(),
+            ProductType.FABRIC,
+            "M",
+            null);
+    record.addItem(
+        ProductionOutputItem.create(
+            PackageType.ROLL, BigDecimal.TEN, null, UUID.randomUUID(), 0, null));
+    Batch lot =
+        Batch.builder()
+            .trackingMode(BatchTrackingMode.QUANTITY)
+            .status(BatchStatus.AVAILABLE)
+            .build();
+    when(recordRepository.findByIdAndTenantIdAndIsActiveTrue(RECORD_ID, TENANT_ID))
+        .thenReturn(Optional.of(record));
+    when(batchRepository.findByIdAndTenantIdForUpdate(BATCH_ID, TENANT_ID))
+        .thenReturn(Optional.of(lot));
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.confirm(RECORD_ID))
+        .isInstanceOf(
+            com.fabricmanagement.production.common.exception.ProductionDomainException.class)
+        .hasMessageContaining("unit-tracked");
+    assertThat(lot.getStatus()).isEqualTo(BatchStatus.AVAILABLE);
+    org.mockito.Mockito.verifyNoInteractions(eventPublisher);
+  }
+
+  @Test
   void confirmSynchronouslyClosesAvailabilityGateBeforePublishingOutputEvent() {
     ProductionOutputRecord record =
         ProductionOutputRecord.create(
@@ -69,7 +102,7 @@ class ProductionOutputServiceTest {
     record.addItem(
         ProductionOutputItem.create(
             PackageType.ROLL, new BigDecimal("25"), null, UUID.randomUUID(), 0, null));
-    Batch batch = new Batch();
+    Batch batch = Batch.builder().trackingMode(BatchTrackingMode.UNIT).build();
     batch.setId(BATCH_ID);
     batch.setTenantId(TENANT_ID);
     batch.setStatus(BatchStatus.AVAILABLE);

@@ -8,6 +8,7 @@ import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchCompositionSnapshot;
 import com.fabricmanagement.production.core.batch.domain.BatchOverrideLog;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.CreateBatchCommand;
 import com.fabricmanagement.production.core.batch.domain.event.*;
 import com.fabricmanagement.production.core.batch.domain.exception.BatchDomainException;
@@ -18,7 +19,6 @@ import com.fabricmanagement.production.core.batch.infra.repository.BatchOverride
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
 import com.fabricmanagement.production.core.lineage.app.BatchLineageService;
 import com.fabricmanagement.production.core.lineage.dto.CreateBatchLineageRequest;
-import com.fabricmanagement.production.core.stockunit.infra.repository.StockUnitRepository;
 import com.fabricmanagement.production.quality.decision.app.QualityDecisionService;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -62,7 +62,6 @@ public class BatchOperationsService {
   private final BatchOverrideLogRepository overrideLogRepository;
   private final BatchCodeGenerator batchCodeGenerator;
   private final BatchLineageService batchLineageService;
-  private final StockUnitRepository stockUnitRepository;
   private final WarehouseLocationPort warehouseLocationPort;
   private final ApplicationEventPublisher applicationEventPublisher;
   private final QualityDecisionService qualityDecisionService;
@@ -101,6 +100,8 @@ public class BatchOperationsService {
               "Consumption percentages must sum to 100%%, got %s%%", pctSum.stripTrailingZeros()));
     }
 
+    unitLedger.lockBlendInputs(
+        request.getParents().stream().map(BlendParentRequest::getParentBatchId).toList());
     List<Batch> parentBatches = new ArrayList<>();
     for (BlendParentRequest p : request.getParents()) {
       Batch parent = loadBatch(p.getParentBatchId(), tenantId);
@@ -131,6 +132,7 @@ public class BatchOperationsService {
     Batch childBatch =
         Batch.create(
             new CreateBatchCommand(
+                BatchTrackingMode.QUANTITY,
                 tenantId,
                 request.getProductId(),
                 request.getProductType(),
@@ -276,7 +278,7 @@ public class BatchOperationsService {
         batchId,
         request.getAcceptedQuantity());
 
-    Batch sourceBatch = loadBatch(batchId, tenantId);
+    Batch sourceBatch = unitLedger.lockLot(tenantId, batchId);
 
     if (!Set.of(BatchStatus.PENDING_QC, BatchStatus.QUARANTINE, BatchStatus.QC_REJECTED)
         .contains(sourceBatch.getStatus())) {
@@ -284,7 +286,7 @@ public class BatchOperationsService {
           "Split only allowed for PENDING_QC, QUARANTINE, or QC_REJECTED. Current: "
               + sourceBatch.getStatus());
     }
-    assertScalarSplitAllowed(tenantId, sourceBatch);
+    assertScalarSplitAllowed(sourceBatch);
 
     BatchStatus rejectedStatus =
         request.getRejectedStatus() != null ? request.getRejectedStatus() : BatchStatus.RETURNED;
@@ -315,6 +317,7 @@ public class BatchOperationsService {
     Batch childBatch =
         Batch.create(
             new CreateBatchCommand(
+                BatchTrackingMode.QUANTITY,
                 tenantId,
                 sourceBatch.getProductId(),
                 sourceBatch.getProductType(),
@@ -380,7 +383,7 @@ public class BatchOperationsService {
         batchId,
         request.getAcceptedQuantity());
 
-    Batch sourceBatch = loadBatch(batchId, tenantId);
+    Batch sourceBatch = unitLedger.lockLot(tenantId, batchId);
 
     if (!Set.of(BatchStatus.PENDING_QC, BatchStatus.QUARANTINE, BatchStatus.QC_REJECTED)
         .contains(sourceBatch.getStatus())) {
@@ -388,7 +391,7 @@ public class BatchOperationsService {
           "Partial acceptance split only allowed for PENDING_QC, QUARANTINE, or QC_REJECTED. Current: "
               + sourceBatch.getStatus());
     }
-    assertScalarSplitAllowed(tenantId, sourceBatch);
+    assertScalarSplitAllowed(sourceBatch);
 
     BatchStatus rejectedStatus =
         request.getRejectedStatus() != null ? request.getRejectedStatus() : BatchStatus.QC_REJECTED;
@@ -433,6 +436,7 @@ public class BatchOperationsService {
     Batch childBatch =
         Batch.create(
             new CreateBatchCommand(
+                BatchTrackingMode.QUANTITY,
                 tenantId,
                 sourceBatch.getProductId(),
                 sourceBatch.getProductType(),
@@ -537,7 +541,7 @@ public class BatchOperationsService {
         "Transferring batch: tenantId={}, batchId={}, request={}", tenantId, batchId, request);
 
     Batch batch = unitLedger.lockLot(tenantId, batchId);
-    if (unitLedger.isTrackedByUnit(tenantId, batchId)) {
+    if (batch.getTrackingMode() != BatchTrackingMode.QUANTITY) {
       throw stockRefusals.trackedByUnitTransfer(batch.getBatchCode());
     }
     batch.assertTransferAllowed();
@@ -649,8 +653,8 @@ public class BatchOperationsService {
         .orElseThrow(() -> new NotFoundException("Batch not found: " + id));
   }
 
-  private void assertScalarSplitAllowed(UUID tenantId, Batch batch) {
-    if (stockUnitRepository.existsByTenantIdAndBatchIdAndIsActiveTrue(tenantId, batch.getId())) {
+  private void assertScalarSplitAllowed(Batch batch) {
+    if (batch.getTrackingMode() != BatchTrackingMode.QUANTITY) {
       throw new BatchDomainException(
           "Piece-backed batch "
               + batch.getBatchCode()

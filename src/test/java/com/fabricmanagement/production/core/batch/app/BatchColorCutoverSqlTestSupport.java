@@ -120,10 +120,10 @@ abstract class BatchColorCutoverSqlTestSupport {
     execute(
         """
         INSERT INTO production.production_execution_batch
-          (id, tenant_id, uid, product_id, product_type, batch_code, quantity,
+          (tracking_mode, id, tenant_id, uid, product_id, product_type, batch_code, quantity,
            reserved_quantity, consumed_quantity, waste_quantity, unit, status)
         VALUES
-          ('%s', '%s', 'BATCH-%s', '%s', 'FABRIC', 'LOT-%s', 10, 0, 0, 0, 'MT', 'AVAILABLE');
+          ('QUANTITY', '%s', '%s', 'BATCH-%s', '%s', 'FABRIC', 'LOT-%s', 10, 0, 0, 0, 'MT', 'AVAILABLE');
         """
             .formatted(id, tenantId, suffix, productId, suffix));
     return id;

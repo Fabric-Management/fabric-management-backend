@@ -12,6 +12,7 @@ import com.fabricmanagement.production.core.batch.app.BatchPrimaryMeasureService
 import com.fabricmanagement.production.core.batch.app.FiberBatchSnapshotter;
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.CreateBatchCommand;
 import com.fabricmanagement.production.core.batch.domain.PrimaryMeasure;
 import com.fabricmanagement.production.core.batch.domain.event.BatchCreatedEvent;
@@ -325,6 +326,7 @@ public class GoodsReceiptConfirmedEventListener {
     Batch batch =
         Batch.create(
             new CreateBatchCommand(
+                BatchTrackingMode.UNIT,
                 tenantId,
                 productId,
                 productType,

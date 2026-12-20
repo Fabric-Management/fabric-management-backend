@@ -22,6 +22,7 @@ import com.fabricmanagement.product.qualitygrade.infra.repository.QualityGradeRe
 import com.fabricmanagement.production.core.batch.app.BatchPrimaryMeasureService;
 import com.fabricmanagement.production.core.batch.app.StockAvailabilityQueryService;
 import com.fabricmanagement.production.core.batch.domain.*;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.infra.repository.*;
 import com.fabricmanagement.production.core.stockunit.domain.*;
 import com.fabricmanagement.production.core.stockunit.infra.repository.StockUnitRepository;
@@ -793,6 +794,7 @@ class OrderCoverEvidenceAdapterIT extends AbstractIntegrationTest {
   private Batch batch(Product product, BatchStatus status) {
     var batch =
         Batch.builder()
+            .trackingMode(BatchTrackingMode.UNIT)
             .productId(product.getId())
             .productType(product.getProductType())
             .batchCode("EVID-" + UUID.randomUUID().toString().substring(0, 8))

@@ -19,6 +19,7 @@ import com.fabricmanagement.product.fiber.dto.UpdateFiberRequest;
 import com.fabricmanagement.production.core.batch.app.BatchOperationsService;
 import com.fabricmanagement.production.core.batch.app.BatchService;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.dto.BatchDto;
 import com.fabricmanagement.production.core.batch.dto.CreateBatchRequest;
 import com.fabricmanagement.production.core.batch.dto.PartialAcceptanceSplitRequest;
@@ -339,6 +340,7 @@ class FiberQualityTargetIT extends FiberSourceIntegrationSupport {
   private BatchDto batch(UUID productId, Map<UUID, BigDecimal> override, UUID profileId) {
     return batchService.create(
         CreateBatchRequest.builder()
+            .trackingMode(BatchTrackingMode.QUANTITY)
             .productId(productId)
             .productType(ProductType.FIBER)
             .batchCode("FQT-" + UUID.randomUUID().toString().substring(0, 8))

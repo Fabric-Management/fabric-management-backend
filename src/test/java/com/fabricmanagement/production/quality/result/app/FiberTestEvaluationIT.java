@@ -13,6 +13,7 @@ import com.fabricmanagement.product.fiber.dto.CreateFiberQualityStandardRequest;
 import com.fabricmanagement.product.fiber.dto.UpdateFiberQualityStandardRequest;
 import com.fabricmanagement.production.core.batch.app.BatchService;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.dto.CreateBatchRequest;
 import com.fabricmanagement.production.quality.result.domain.FiberTestEvaluation.Outcome;
 import com.fabricmanagement.production.quality.result.domain.FiberTestEvaluation.Parameter;
@@ -167,6 +168,7 @@ class FiberTestEvaluationIT extends AbstractIntegrationTest {
     return batches
         .create(
             CreateBatchRequest.builder()
+                .trackingMode(BatchTrackingMode.QUANTITY)
                 .productId(cottonProductId)
                 .productType(ProductType.FIBER)
                 .batchCode("ABS-CO-" + suffix)

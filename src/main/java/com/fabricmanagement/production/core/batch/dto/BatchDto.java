@@ -3,6 +3,7 @@ package com.fabricmanagement.production.core.batch.dto;
 import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.attributes.FiberAttributes;
 import com.fabricmanagement.production.core.batch.domain.attributes.YarnAttributes;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -108,11 +109,12 @@ public class BatchDto {
   private String remarks;
 
   @Schema(
-      description =
-          "True when the lot has active stock units (bales, rolls). Such a lot moves only by"
-              + " unit: reserving or consuming a quantity of it is refused with"
-              + " BATCH_TRACKED_BY_UNIT, and the unit reservation and consumption reads apply."
-              + " The same rule decides this flag in the list and in the detail",
+      description = "Stock tracking method declared at lot creation",
+      requiredMode = Schema.RequiredMode.REQUIRED)
+  private BatchTrackingMode trackingMode;
+
+  @Schema(
+      description = "True for a UNIT lot, including before its first unit arrives",
       requiredMode = Schema.RequiredMode.REQUIRED)
   private boolean trackedByUnit;
 
@@ -148,6 +150,8 @@ public class BatchDto {
   public static BatchDto from(Batch entity) {
     BatchDto.BatchDtoBuilder b =
         BatchDto.builder()
+            .trackingMode(entity.getTrackingMode())
+            .trackedByUnit(entity.getTrackingMode() == BatchTrackingMode.UNIT)
             .id(entity.getId())
             .tenantId(entity.getTenantId())
             .uid(entity.getUid())

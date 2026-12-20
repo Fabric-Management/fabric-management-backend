@@ -75,8 +75,8 @@ abstract class DraftStockSelectionITSupport extends AbstractIntegrationTest {
           jdbc.update(
               """
           insert into production.production_execution_batch
-          (id,tenant_id,uid,product_id,product_type,batch_code,quantity,reserved_quantity,consumed_quantity,waste_quantity,unit,status)
-          values (?,?,?,?,'FABRIC',?,1200,0,0,0,'M','AVAILABLE')
+          (tracking_mode, id,tenant_id,uid,product_id,product_type,batch_code,quantity,reserved_quantity,consumed_quantity,waste_quantity,unit,status)
+          values ('UNIT', ?,?,?,?,'FABRIC',?,1200,0,0,0,'M','AVAILABLE')
           """,
               batch,
               tenant,

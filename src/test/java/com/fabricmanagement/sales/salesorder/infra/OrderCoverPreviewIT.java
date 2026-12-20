@@ -14,6 +14,7 @@ import com.fabricmanagement.inventory.reservation.app.StockReservationService;
 import com.fabricmanagement.product.core.domain.Product;
 import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.production.core.batch.domain.Batch;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.CreateBatchCommand;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
 import com.fabricmanagement.production.core.workorder.app.WorkOrderService;
@@ -609,6 +610,7 @@ class OrderCoverPreviewIT extends OrderCoverIntegrationSupport {
             batches.saveAndFlush(
                 Batch.create(
                     new CreateBatchCommand(
+                        BatchTrackingMode.QUANTITY,
                         tenant,
                         productId,
                         ProductType.FABRIC,

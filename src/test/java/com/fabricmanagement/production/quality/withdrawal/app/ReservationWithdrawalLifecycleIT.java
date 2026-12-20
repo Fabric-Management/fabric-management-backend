@@ -3,6 +3,7 @@ package com.fabricmanagement.production.quality.withdrawal.app;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.dto.ReserveRequest;
 import com.fabricmanagement.production.core.workorder.app.WorkOrderService;
 import com.fabricmanagement.production.core.workorder.domain.WorkOrderStatus;
@@ -178,7 +179,7 @@ class ReservationWithdrawalLifecycleIT extends UnitStockITSupport {
   @Test
   void quantityReservationsKeepTheirOneOpenReservationPerReferenceRule() {
     UUID order = workOrder(WorkOrderStatus.IN_PROGRESS);
-    UUID lotId = emptyLot(nextLotCode(), new BigDecimal("500"));
+    UUID lotId = emptyLot(nextLotCode(), new BigDecimal("500"), BatchTrackingMode.QUANTITY);
     nativeUpdate(
         "UPDATE production.production_execution_batch SET status = 'AVAILABLE' WHERE id = ?1",
         lotId);

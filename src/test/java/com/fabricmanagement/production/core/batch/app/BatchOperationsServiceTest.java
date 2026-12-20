@@ -15,6 +15,7 @@ import com.fabricmanagement.product.fiber.app.FiberQualityQueryService;
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchCompositionSnapshot;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.exception.BatchDomainException;
 import com.fabricmanagement.production.core.batch.domain.port.WarehouseLocationPort;
 import com.fabricmanagement.production.core.batch.dto.BatchDto;
@@ -26,7 +27,6 @@ import com.fabricmanagement.production.core.batch.dto.SplitBatchRequest;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchOverrideLogRepository;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
 import com.fabricmanagement.production.core.lineage.app.BatchLineageService;
-import com.fabricmanagement.production.core.stockunit.infra.repository.StockUnitRepository;
 import com.fabricmanagement.production.quality.decision.app.QualityDecisionService;
 import java.math.BigDecimal;
 import java.util.Map;
@@ -53,7 +53,6 @@ class BatchOperationsServiceTest {
   @Mock private BatchOverrideLogRepository overrideLogRepository;
   @Mock private BatchCodeGenerator batchCodeGenerator;
   @Mock private BatchLineageService batchLineageService;
-  @Mock private StockUnitRepository stockUnitRepository;
   @Mock private WarehouseLocationPort warehouseLocationPort;
   @Mock private ApplicationEventPublisher applicationEventPublisher;
   @Mock private QualityDecisionService qualityDecisionService;
@@ -74,7 +73,6 @@ class BatchOperationsServiceTest {
             overrideLogRepository,
             batchCodeGenerator,
             batchLineageService,
-            stockUnitRepository,
             warehouseLocationPort,
             applicationEventPublisher,
             qualityDecisionService,
@@ -90,8 +88,8 @@ class BatchOperationsServiceTest {
 
   @Test
   void splitBatch_inheritsSourceColor() {
-    Batch source = sourceBatch();
-    when(batchRepository.findByIdAndTenantId(SOURCE_ID, TENANT_ID)).thenReturn(Optional.of(source));
+    Batch source = sourceBatch(BatchTrackingMode.QUANTITY);
+    when(unitLedger.lockLot(TENANT_ID, SOURCE_ID)).thenReturn(source);
     when(batchCodeGenerator.generateSplitCode(SOURCE_ID, "LOT-1")).thenReturn("LOT-1-S1");
     when(batchRepository.save(any(Batch.class)))
         .thenAnswer(invocation -> invocation.getArgument(0));
@@ -110,8 +108,8 @@ class BatchOperationsServiceTest {
 
   @Test
   void splitPartialAcceptance_inheritsSourceColor() {
-    Batch source = sourceBatch();
-    when(batchRepository.findByIdAndTenantId(SOURCE_ID, TENANT_ID)).thenReturn(Optional.of(source));
+    Batch source = sourceBatch(BatchTrackingMode.QUANTITY);
+    when(unitLedger.lockLot(TENANT_ID, SOURCE_ID)).thenReturn(source);
     when(batchCodeGenerator.generateSplitCode(SOURCE_ID, "LOT-1")).thenReturn("LOT-1-S1");
     when(batchRepository.save(any(Batch.class)))
         .thenAnswer(invocation -> invocation.getArgument(0));
@@ -130,7 +128,7 @@ class BatchOperationsServiceTest {
 
   @Test
   void overrideStatusDelegatesReleaseToImmutableQualityDecisionPath() {
-    Batch source = sourceBatch();
+    Batch source = sourceBatch(BatchTrackingMode.QUANTITY);
     source.setStatus(BatchStatus.QC_REJECTED);
     when(batchRepository.findByIdAndTenantId(SOURCE_ID, TENANT_ID)).thenReturn(Optional.of(source));
     org.mockito.Mockito.doAnswer(
@@ -158,12 +156,10 @@ class BatchOperationsServiceTest {
 
   @Test
   void splitBatch_rejectsPieceBackedBatchWithoutMutatingSourceOrCreatingChild() {
-    Batch source = sourceBatch();
+    Batch source = sourceBatch(BatchTrackingMode.UNIT);
     BigDecimal originalQuantity = source.getQuantity();
     BatchStatus originalStatus = source.getStatus();
-    when(batchRepository.findByIdAndTenantId(SOURCE_ID, TENANT_ID)).thenReturn(Optional.of(source));
-    when(stockUnitRepository.existsByTenantIdAndBatchIdAndIsActiveTrue(TENANT_ID, SOURCE_ID))
-        .thenReturn(true);
+    when(unitLedger.lockLot(TENANT_ID, SOURCE_ID)).thenReturn(source);
 
     assertThatThrownBy(
             () ->
@@ -190,12 +186,10 @@ class BatchOperationsServiceTest {
 
   @Test
   void splitPartialAcceptance_rejectsPieceBackedBatchWithoutMutatingSourceOrCreatingChild() {
-    Batch source = sourceBatch();
+    Batch source = sourceBatch(BatchTrackingMode.UNIT);
     BigDecimal originalQuantity = source.getQuantity();
     BatchStatus originalStatus = source.getStatus();
-    when(batchRepository.findByIdAndTenantId(SOURCE_ID, TENANT_ID)).thenReturn(Optional.of(source));
-    when(stockUnitRepository.existsByTenantIdAndBatchIdAndIsActiveTrue(TENANT_ID, SOURCE_ID))
-        .thenReturn(true);
+    when(unitLedger.lockLot(TENANT_ID, SOURCE_ID)).thenReturn(source);
 
     assertThatThrownBy(
             () ->
@@ -227,9 +221,10 @@ class BatchOperationsServiceTest {
     return captor.getAllValues().get(1);
   }
 
-  private Batch sourceBatch() {
+  private Batch sourceBatch(BatchTrackingMode mode) {
     Batch batch =
         Batch.builder()
+            .trackingMode(mode)
             .productId(UUID.randomUUID())
             .productType(ProductType.FABRIC)
             .colorId(COLOR_ID)

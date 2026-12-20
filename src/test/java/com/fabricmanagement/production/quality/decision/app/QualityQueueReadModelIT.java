@@ -16,6 +16,7 @@ import com.fabricmanagement.product.fiber.infra.repository.FiberRepository;
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
 import com.fabricmanagement.production.core.stockunit.domain.PackageType;
 import com.fabricmanagement.production.core.stockunit.domain.QualityDisposition;
@@ -237,6 +238,7 @@ class QualityQueueReadModelIT extends AbstractIntegrationTest {
       Instant createdAt) {
     Batch batch =
         Batch.builder()
+            .trackingMode(BatchTrackingMode.UNIT)
             .productId(sharedProduct.getId())
             .colorId(colorId)
             .productType(ProductType.FIBER)

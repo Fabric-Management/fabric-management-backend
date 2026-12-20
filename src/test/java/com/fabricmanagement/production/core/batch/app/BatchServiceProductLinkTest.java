@@ -20,6 +20,7 @@ import com.fabricmanagement.product.fiber.domain.FiberKind;
 import com.fabricmanagement.product.fiber.domain.FiberQualityStandard;
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchCompositionSnapshot;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.exception.BatchDomainException;
 import com.fabricmanagement.production.core.batch.dto.BatchDto;
 import com.fabricmanagement.production.core.batch.dto.CreateBatchRequest;
@@ -179,6 +180,7 @@ class BatchServiceProductLinkTest {
 
     batchService.create(
         CreateBatchRequest.builder()
+            .trackingMode(BatchTrackingMode.QUANTITY)
             .productId(productId)
             .productType(ProductType.FIBER)
             .batchCode("FIB-625")
@@ -204,6 +206,7 @@ class BatchServiceProductLinkTest {
 
     batchService.create(
         CreateBatchRequest.builder()
+            .trackingMode(BatchTrackingMode.QUANTITY)
             .productId(productId)
             .productType(ProductType.FIBER)
             .batchCode("FIB-UNKNOWN")
@@ -225,6 +228,7 @@ class BatchServiceProductLinkTest {
             () ->
                 batchService.create(
                     CreateBatchRequest.builder()
+                        .trackingMode(BatchTrackingMode.QUANTITY)
                         .productId(UUID.randomUUID())
                         .productType(ProductType.YARN)
                         .batchCode("YRN-1")
@@ -237,6 +241,7 @@ class BatchServiceProductLinkTest {
             () ->
                 batchService.create(
                     CreateBatchRequest.builder()
+                        .trackingMode(BatchTrackingMode.QUANTITY)
                         .productId(UUID.randomUUID())
                         .productType(ProductType.YARN)
                         .batchCode("YRN-2")

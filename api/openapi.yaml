@@ -78198,11 +78198,13 @@ components:
           description: Tenant ID
         trackedByUnit:
           type: boolean
-          description: "True when the lot has active stock units (bales, rolls). Such\
-            \ a lot moves only by unit: reserving or consuming a quantity of it is\
-            \ refused with BATCH_TRACKED_BY_UNIT, and the unit reservation and consumption\
-            \ reads apply. The same rule decides this flag in the list and in the\
-            \ detail"
+          description: "True for a UNIT lot, including before its first unit arrives"
+        trackingMode:
+          type: string
+          description: Stock tracking method declared at lot creation
+          enum:
+          - QUANTITY
+          - UNIT
         uid:
           type: string
           description: Human-readable unique identifier
@@ -78231,6 +78233,7 @@ components:
             types.
       required:
       - trackedByUnit
+      - trackingMode
     BatchLineageDetailDto:
       type: object
       properties:
@@ -80285,6 +80288,13 @@ components:
           type: string
           description: Supplier's batch code/lot number
           example: SUP-L44
+        trackingMode:
+          type: string
+          description: Immutable lot tracking method. Select UNIT before registering
+            physical units.
+          enum:
+          - QUANTITY
+          - UNIT
         unit:
           type: string
           description: "Unit of measure (e.g., KG, MTR)"
@@ -80303,6 +80313,7 @@ components:
       - productId
       - productType
       - quantity
+      - trackingMode
       - unit
     CreateBlendedBatchRequest:
       type: object

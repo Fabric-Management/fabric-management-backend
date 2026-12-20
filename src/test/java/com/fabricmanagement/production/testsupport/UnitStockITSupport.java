@@ -22,6 +22,7 @@ import com.fabricmanagement.product.fiber.domain.FiberCatalog;
 import com.fabricmanagement.production.common.exception.StockRefusalException;
 import com.fabricmanagement.production.core.batch.app.BatchService;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.dto.CreateBatchRequest;
 import com.fabricmanagement.production.core.stockunit.app.StockUnitService;
 import com.fabricmanagement.production.core.stockunit.domain.PackageType;
@@ -219,6 +220,7 @@ public abstract class UnitStockITSupport extends AbstractFabricAppIntegrationTes
     return batches
         .create(
             CreateBatchRequest.builder()
+                .trackingMode(BatchTrackingMode.UNIT)
                 .productId(product)
                 .productType(ProductType.FABRIC)
                 .batchCode(code)
@@ -258,6 +260,7 @@ public abstract class UnitStockITSupport extends AbstractFabricAppIntegrationTes
         batches
             .create(
                 CreateBatchRequest.builder()
+                    .trackingMode(BatchTrackingMode.QUANTITY)
                     .productId(cottonProductId)
                     .productType(ProductType.FIBER)
                     .batchCode(nextLotCode())
@@ -281,9 +284,14 @@ public abstract class UnitStockITSupport extends AbstractFabricAppIntegrationTes
   }
 
   protected UUID emptyLot(String code, BigDecimal quantity) {
+    return emptyLot(code, quantity, BatchTrackingMode.UNIT);
+  }
+
+  protected UUID emptyLot(String code, BigDecimal quantity, BatchTrackingMode mode) {
     return batches
         .create(
             CreateBatchRequest.builder()
+                .trackingMode(mode)
                 .productId(cottonProductId)
                 .productType(ProductType.FIBER)
                 .batchCode(code)

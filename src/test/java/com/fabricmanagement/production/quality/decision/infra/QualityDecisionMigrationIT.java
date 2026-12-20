@@ -44,22 +44,22 @@ class QualityDecisionMigrationIT {
                   'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'QC-PRODUCT', 'FIBER', 'KG');
 
           INSERT INTO production.production_execution_batch
-            (id, tenant_id, uid, product_id, product_type, batch_code, quantity,
+            (tracking_mode, id, tenant_id, uid, product_id, product_type, batch_code, quantity,
              reserved_quantity, consumed_quantity, waste_quantity, unit, status)
           VALUES
-            ('aaaaaaaa-0000-4000-8000-000000000011', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+            ('QUANTITY', 'aaaaaaaa-0000-4000-8000-000000000011', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
              'QC-BATCH-PENDING', 'aaaaaaaa-0000-4000-8000-000000000001', 'FIBER',
              'QC-PENDING', 10, 0, 0, 0, 'KG', 'PENDING_QC'),
-            ('aaaaaaaa-0000-4000-8000-000000000012', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+            ('QUANTITY', 'aaaaaaaa-0000-4000-8000-000000000012', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
              'QC-BATCH-AVAILABLE', 'aaaaaaaa-0000-4000-8000-000000000001', 'FIBER',
              'QC-AVAILABLE', 10, 0, 0, 0, 'KG', 'AVAILABLE'),
-            ('aaaaaaaa-0000-4000-8000-000000000013', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+            ('QUANTITY', 'aaaaaaaa-0000-4000-8000-000000000013', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
              'QC-BATCH-QUARANTINE', 'aaaaaaaa-0000-4000-8000-000000000001', 'FIBER',
              'QC-QUARANTINE', 10, 0, 0, 0, 'KG', 'QUARANTINE'),
-            ('aaaaaaaa-0000-4000-8000-000000000014', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+            ('QUANTITY', 'aaaaaaaa-0000-4000-8000-000000000014', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
              'QC-BATCH-REJECTED', 'aaaaaaaa-0000-4000-8000-000000000001', 'FIBER',
              'QC-REJECTED', 10, 0, 0, 0, 'KG', 'QC_REJECTED'),
-            ('aaaaaaaa-0000-4000-8000-000000000015', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+            ('QUANTITY', 'aaaaaaaa-0000-4000-8000-000000000015', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
              'QC-BATCH-UNIT-OVERRIDE', 'aaaaaaaa-0000-4000-8000-000000000001', 'FIBER',
              'QC-UNIT-OVERRIDE', 10, 0, 0, 0, 'KG', 'AVAILABLE');
 

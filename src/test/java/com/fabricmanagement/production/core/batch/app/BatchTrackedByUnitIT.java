@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fabricmanagement.common.infrastructure.web.LocalizationContext;
 import com.fabricmanagement.product.core.domain.ProductType;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.WasteCategory;
 import com.fabricmanagement.production.core.batch.domain.exception.BatchTrackedByUnitException;
 import com.fabricmanagement.production.core.batch.dto.AdjustmentRequest;
@@ -31,6 +32,68 @@ import org.springframework.beans.factory.annotation.Autowired;
 class BatchTrackedByUnitIT extends UnitStockITSupport {
 
   @Autowired private BatchOperationsService operations;
+
+  @Test
+  void aDeclaredUnitLotCannotBecomeScalarWhileWaitingForItsFirstBale() {
+    UUID id = emptyLot(nextLotCode(), BigDecimal.TEN);
+    var before = lotCounters(id);
+    assertThat(batches.getById(id).orElseThrow().getTrackingMode())
+        .isEqualTo(BatchTrackingMode.UNIT);
+    assertThat(batches.getAll())
+        .filteredOn(b -> id.equals(b.getId()))
+        .singleElement()
+        .satisfies(b -> assertThat(b.isTrackedByUnit()).isTrue());
+    assertTrackedByUnit(() -> operations.adjust(id, adjustment("1")));
+    assertTrackedByUnit(() -> batches.recordWaste(id, waste("1")));
+    assertTrackedByUnit(() -> batches.consume(id, consume("1", null)));
+    assertTrackedByUnit(() -> batches.reserve(id, reserve("1", UUID.randomUUID())));
+    assertThat(lotCounters(id)).isEqualTo(before);
+  }
+
+  @Test
+  void aQuantityLotRejectsItsFirstBale() {
+    UUID id = quantityLot("10");
+    var before = lotCounters(id);
+    assertThatThrownBy(() -> bale(id, nextLotCode(), "10"))
+        .isInstanceOf(
+            com.fabricmanagement.production.core.stockunit.domain.exception.StockUnitDomainException
+                .class);
+    assertThat(lotCounters(id)).isEqualTo(before);
+    assertThat(batches.getById(id).orElseThrow().getTrackingMode())
+        .isEqualTo(BatchTrackingMode.QUANTITY);
+  }
+
+  @Test
+  void hidingTheLastBaleDoesNotOpenScalarCommands() {
+    Lot lot = releasedLot("20");
+    nativeUpdate("update production.stock_unit set is_active=false where id=?1", lot.bale(0));
+    var before = lotCounters(lot.id());
+    assertThat(batches.getById(lot.id()).orElseThrow().isTrackedByUnit()).isTrue();
+    assertTrackedByUnit(() -> operations.adjust(lot.id(), adjustment("1")));
+    assertTrackedByUnit(() -> batches.recordWaste(lot.id(), waste("1")));
+    assertThat(lotCounters(lot.id())).isEqualTo(before);
+  }
+
+  @Test
+  void theDatabaseRejectsMissingOrUnrecognisedModes() {
+    UUID id = quantityLot("10");
+    assertThatThrownBy(
+            () ->
+                nativeUpdate(
+                    "update production.production_execution_batch set tracking_mode=null where id=?1",
+                    id))
+        .hasRootCauseInstanceOf(java.sql.SQLException.class)
+        .hasStackTraceContaining("tracking_mode");
+    assertThatThrownBy(
+            () ->
+                nativeUpdate(
+                    "update production.production_execution_batch set tracking_mode='OTHER' where id=?1",
+                    id))
+        .hasRootCauseInstanceOf(java.sql.SQLException.class)
+        .hasStackTraceContaining("chk_batch_tracking_mode");
+    assertThat(batches.getById(id).orElseThrow().getTrackingMode())
+        .isEqualTo(BatchTrackingMode.QUANTITY);
+  }
 
   @AfterEach
   void clearLocale() {
@@ -170,7 +233,7 @@ class BatchTrackedByUnitIT extends UnitStockITSupport {
 
   /** A released lot that has no stock unit: the shape the quantity paths are still for. */
   private UUID quantityLot(String quantity) {
-    UUID lotId = emptyLot(nextLotCode(), new BigDecimal(quantity));
+    UUID lotId = emptyLot(nextLotCode(), new BigDecimal(quantity), BatchTrackingMode.QUANTITY);
     nativeUpdate(
         "UPDATE production.production_execution_batch SET status = 'AVAILABLE' WHERE id = ?1",
         lotId);

@@ -42,8 +42,8 @@ class StockUnitInitialLengthIT extends AbstractIntegrationTest {
           jdbc.update(
               """
           INSERT INTO production.production_execution_batch
-            (id,tenant_id,uid,product_id,product_type,batch_code,quantity,reserved_quantity,consumed_quantity,waste_quantity,unit,status)
-          VALUES (?,?,?,?,'FABRIC',?,100,0,0,0,'M','AVAILABLE')
+            (tracking_mode, id,tenant_id,uid,product_id,product_type,batch_code,quantity,reserved_quantity,consumed_quantity,waste_quantity,unit,status)
+          VALUES ('UNIT', ?,?,?,?,'FABRIC',?,100,0,0,0,'M','AVAILABLE')
           """,
               batch,
               tenant,

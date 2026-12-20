@@ -16,6 +16,7 @@ import com.fabricmanagement.product.fiber.app.FiberQualityQueryService;
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchReservation;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.exception.BatchUnitMeasureMismatchException;
 import com.fabricmanagement.production.core.batch.dto.BatchDto;
 import com.fabricmanagement.production.core.batch.dto.CreateBatchRequest;
@@ -152,6 +153,7 @@ class BatchServiceTest {
     BatchDto result =
         batchService.create(
             CreateBatchRequest.builder()
+                .trackingMode(BatchTrackingMode.QUANTITY)
                 .productId(UUID.randomUUID())
                 .productType(ProductType.FABRIC)
                 .colorId(colorId)

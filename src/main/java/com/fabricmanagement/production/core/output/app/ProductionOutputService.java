@@ -6,6 +6,7 @@ import com.fabricmanagement.product.core.api.facade.ProductFacade;
 import com.fabricmanagement.product.core.dto.ProductDto;
 import com.fabricmanagement.production.common.exception.ProductionDomainException;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
 import com.fabricmanagement.production.core.output.domain.ProductionOutputItem;
 import com.fabricmanagement.production.core.output.domain.ProductionOutputRecord;
@@ -135,6 +136,9 @@ public class ProductionOutputService {
           batchRepository
               .findByIdAndTenantIdForUpdate(record.getBatchId(), tenantId)
               .orElseThrow(() -> new ProductionDomainException("Output batch not found"));
+      if (batch.getTrackingMode() != BatchTrackingMode.UNIT) {
+        throw new ProductionDomainException("Barcoded output requires a unit-tracked lot");
+      }
       // Confirmation fixes quantity/identity, not usability. Hide the lot synchronously; the
       // listener then creates PENDING_INSPECTION units and derives the final fail-closed summary.
       batch.applyQualityProjection(BatchStatus.PENDING_QC);

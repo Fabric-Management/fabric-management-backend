@@ -16,6 +16,7 @@ import java.util.UUID;
  * attributes, etc.). The domain entity stays decoupled from request DTOs.
  */
 public record CreateBatchCommand(
+    BatchTrackingMode trackingMode,
     UUID tenantId,
     UUID productId,
     ProductType productType,
@@ -40,6 +41,7 @@ public record CreateBatchCommand(
    * {@link Batch#addQuantity(BigDecimal)}.
    */
   public CreateBatchCommand {
+    if (trackingMode == null) throw new IllegalArgumentException("trackingMode is required");
     if (tenantId == null) throw new IllegalArgumentException("tenantId is required");
     if (productId == null) throw new IllegalArgumentException("productId is required");
     if (productType == null) throw new IllegalArgumentException("productType is required");

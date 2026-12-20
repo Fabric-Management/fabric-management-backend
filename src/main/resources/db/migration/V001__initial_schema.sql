@@ -2319,6 +2319,7 @@ CREATE TABLE IF NOT EXISTS production.production_execution_batch (
     tenant_id UUID NOT NULL,
     uid VARCHAR(100) NOT NULL,
     product_id UUID NOT NULL,
+    tracking_mode VARCHAR(8) NOT NULL CONSTRAINT chk_batch_tracking_mode CHECK (tracking_mode IN ('UNIT', 'QUANTITY')),
     product_type VARCHAR(50) NOT NULL DEFAULT 'FIBER',
     attributes JSONB NOT NULL DEFAULT '{}'::jsonb,
     batch_code VARCHAR(100) NOT NULL,

@@ -16,6 +16,7 @@ import com.fabricmanagement.product.qualitygrade.infra.repository.QualityGradeRe
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
 import com.fabricmanagement.production.core.stockunit.app.StockUnitService;
 import com.fabricmanagement.production.core.stockunit.domain.PackageType;
@@ -77,8 +78,9 @@ class StockAvailabilityQueryIT extends AbstractIntegrationTest {
     // Batch headers retain the legacy DB bookkeeping unit; canonical metres come from pieces.
     Product product = product(ProductType.FABRIC, "PIECE", tenantId);
     QualityGrade firstGrade = grade(product.getProductType(), "1ST", 1, true);
-    Batch available = batch(product, "LOT-AVAILABLE", BatchStatus.AVAILABLE, tenantId);
-    batch(product, "LOT-PENDING", BatchStatus.PENDING_QC, tenantId);
+    Batch available =
+        batch(product, BatchTrackingMode.UNIT, "LOT-AVAILABLE", BatchStatus.AVAILABLE, tenantId);
+    batch(product, BatchTrackingMode.QUANTITY, "LOT-PENDING", BatchStatus.PENDING_QC, tenantId);
 
     StockUnit graded = piece(available, "ROLL-GRADED", "10", "100", tenantId);
     graded.changeGrade(firstGrade.getId());
@@ -90,11 +92,21 @@ class StockAvailabilityQueryIT extends AbstractIntegrationTest {
     stockUnitRepository.save(quarantined);
 
     Product chemicalProduct = product(ProductType.CHEMICAL, "PIECE", tenantId);
-    batch(chemicalProduct, "LOT-CHEMICAL", BatchStatus.AVAILABLE, tenantId);
+    batch(
+        chemicalProduct,
+        BatchTrackingMode.QUANTITY,
+        "LOT-CHEMICAL",
+        BatchStatus.AVAILABLE,
+        tenantId);
 
     UUID otherTenant = tenant("other");
     Product otherProduct = product(ProductType.FABRIC, "PIECE", otherTenant);
-    batch(otherProduct, "LOT-OTHER-TENANT", BatchStatus.AVAILABLE, otherTenant);
+    batch(
+        otherProduct,
+        BatchTrackingMode.QUANTITY,
+        "LOT-OTHER-TENANT",
+        BatchStatus.AVAILABLE,
+        otherTenant);
     stockUnitRepository.flush();
 
     var lots = service.lots(null, null, product.getId(), null, null, null, PageRequest.of(0, 20));
@@ -133,7 +145,8 @@ class StockAvailabilityQueryIT extends AbstractIntegrationTest {
   @Test
   void pendingReceiptStockBecomesVisibleOnlyAfterImmutableFullLotRelease() {
     Product product = product(ProductType.FABRIC, "M", tenantId);
-    Batch pending = batch(product, "LOT-RECEIPT-QC", BatchStatus.PENDING_QC, tenantId);
+    Batch pending =
+        batch(product, BatchTrackingMode.UNIT, "LOT-RECEIPT-QC", BatchStatus.PENDING_QC, tenantId);
     UUID actorId = UUID.randomUUID();
     StockUnit received =
         StockUnit.create(
@@ -217,7 +230,8 @@ class StockAvailabilityQueryIT extends AbstractIntegrationTest {
   @Test
   void stockUnitLessLegacyBatchRetainsScalarAvailabilityFallback() {
     Product product = product(ProductType.FABRIC, "M", tenantId);
-    batch(product, "LOT-LEGACY-SCALAR", BatchStatus.AVAILABLE, tenantId);
+    batch(
+        product, BatchTrackingMode.QUANTITY, "LOT-LEGACY-SCALAR", BatchStatus.AVAILABLE, tenantId);
 
     var visible =
         service.lots(null, null, product.getId(), null, null, null, PageRequest.of(0, 20));
@@ -230,7 +244,8 @@ class StockAvailabilityQueryIT extends AbstractIntegrationTest {
   @Test
   void quarantinedUnitRelocatesToPersistedQualityAreaWithoutChangingItsGates() {
     Product product = product(ProductType.FABRIC, "M", tenantId);
-    Batch batch = batch(product, "LOT-QC-RELOCATE", BatchStatus.QUARANTINE, tenantId);
+    Batch batch =
+        batch(product, BatchTrackingMode.UNIT, "LOT-QC-RELOCATE", BatchStatus.QUARANTINE, tenantId);
     UUID sourceLocationId = UUID.randomUUID();
     StockUnit quarantined =
         StockUnit.create(
@@ -282,7 +297,8 @@ class StockAvailabilityQueryIT extends AbstractIntegrationTest {
   @Test
   void mixedBatchExposesAndConsumesReleasedUnitsAndCanInspectRemainingUnitsLater() {
     Product product = product(ProductType.FABRIC, "M", tenantId);
-    Batch pending = batch(product, "LOT-MIXED-QC", BatchStatus.PENDING_QC, tenantId);
+    Batch pending =
+        batch(product, BatchTrackingMode.UNIT, "LOT-MIXED-QC", BatchStatus.PENDING_QC, tenantId);
     StockUnit first =
         StockUnit.create(
             tenantId,
@@ -399,9 +415,15 @@ class StockAvailabilityQueryIT extends AbstractIntegrationTest {
             false));
   }
 
-  private Batch batch(Product product, String code, BatchStatus status, UUID ownerTenantId) {
+  private Batch batch(
+      Product product,
+      BatchTrackingMode mode,
+      String code,
+      BatchStatus status,
+      UUID ownerTenantId) {
     Batch batch =
         Batch.builder()
+            .trackingMode(mode)
             .productId(product.getId())
             .productType(product.getProductType())
             .batchCode(code)

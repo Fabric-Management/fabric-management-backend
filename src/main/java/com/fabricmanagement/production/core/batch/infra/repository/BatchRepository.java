@@ -4,6 +4,7 @@ import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import jakarta.persistence.LockModeType;
 import java.util.Collection;
 import java.util.List;
@@ -24,6 +25,13 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface BatchRepository
     extends JpaRepository<Batch, UUID>, StockAvailabilityBatchRepository {
+
+  @Query(
+      "select b.id from Batch b where b.tenantId = :tenant and b.id in :ids and b.trackingMode = :mode")
+  java.util.Set<UUID> findIdsByTrackingMode(
+      @Param("tenant") UUID tenantId,
+      @Param("ids") Collection<UUID> ids,
+      @Param("mode") BatchTrackingMode mode);
 
   List<Batch> findByTenantId(UUID tenantId);
 

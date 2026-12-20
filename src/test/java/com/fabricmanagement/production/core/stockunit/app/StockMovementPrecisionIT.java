@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.dto.CreateBatchRequest;
 import com.fabricmanagement.production.core.stockunit.domain.PackageType;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnitSourceType;
@@ -238,6 +239,7 @@ class StockMovementPrecisionIT extends UnitStockITSupport {
     return batches
         .create(
             CreateBatchRequest.builder()
+                .trackingMode(BatchTrackingMode.UNIT)
                 .productId(cottonProductId)
                 .productType(ProductType.FIBER)
                 .batchCode(nextLotCode())
@@ -282,6 +284,7 @@ class StockMovementPrecisionIT extends UnitStockITSupport {
     return batches
         .create(
             CreateBatchRequest.builder()
+                .trackingMode(BatchTrackingMode.UNIT)
                 .productId(product)
                 .productType(ProductType.FABRIC)
                 .batchCode(code)
