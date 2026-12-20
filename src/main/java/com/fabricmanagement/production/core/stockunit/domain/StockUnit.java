@@ -427,15 +427,33 @@ public class StockUnit extends BaseEntity {
    * @throws StockUnitDomainException if unit is in a status that blocks transfers
    */
   public void startTransfer(UUID targetLocationId) {
+    assertCanStartTransfer();
+    this.previousLocationId = this.locationId;
+    this.locationId = targetLocationId;
+    this.status = StockUnitStatus.IN_TRANSIT;
+    onUpdate();
+  }
+
+  /**
+   * Whether a transfer may start: the unit is released by quality and its status lets it leave. The
+   * transfer command asks this before it looks at the destination and the measure, so a refusal
+   * names the unit's own state first.
+   */
+  public void assertCanStartTransfer() {
     assertQualityReleased();
     if (!status.canTransitionTo(StockUnitStatus.IN_TRANSIT)) {
       throw new StockUnitDomainException(
           String.format("StockUnit %s cannot transition to IN_TRANSIT from %s.", barcode, status));
     }
-    this.previousLocationId = this.locationId;
-    this.locationId = targetLocationId;
-    this.status = StockUnitStatus.IN_TRANSIT;
-    onUpdate();
+  }
+
+  /** Whether the unit is on its way: only then can a transfer be completed. */
+  public void assertInTransit() {
+    if (this.status != StockUnitStatus.IN_TRANSIT) {
+      throw new StockUnitDomainException(
+          String.format(
+              "StockUnit %s cannot arrive: not IN_TRANSIT (current status: %s).", barcode, status));
+    }
   }
 
   /**
@@ -480,11 +498,7 @@ public class StockUnit extends BaseEntity {
    * @throws StockUnitDomainException if unit is not IN_TRANSIT
    */
   public void arriveAt(UUID finalLocationId) {
-    if (this.status != StockUnitStatus.IN_TRANSIT) {
-      throw new StockUnitDomainException(
-          String.format(
-              "StockUnit %s cannot arrive: not IN_TRANSIT (current status: %s).", barcode, status));
-    }
+    assertInTransit();
     this.locationId = finalLocationId;
     recalculateStatusAfterWeightChange();
     onUpdate();

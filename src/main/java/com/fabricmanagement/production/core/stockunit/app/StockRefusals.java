@@ -57,6 +57,16 @@ public class StockRefusals {
   public static final String UNIT_NOT_RELEASED = "STOCK_UNIT_NOT_RELEASED";
   public static final String RESERVATION_UNITS_UNRECORDED = "STOCK_RESERVATION_UNITS_UNRECORDED";
 
+  /*
+   * Transfers between warehouse locations (STOCK-BALANCE-1, TD-122 and TD-127).
+   */
+  public static final String TRANSFER_TARGET_INVALID = "STOCK_TRANSFER_TARGET_INVALID";
+  public static final String TRANSFER_SAME_LOCATION = "STOCK_TRANSFER_SAME_LOCATION";
+  public static final String TRANSFER_NOTHING_TO_MOVE = "STOCK_TRANSFER_NOTHING_TO_MOVE";
+
+  /** The sentence of a refused whole-lot transfer; its error code stays BATCH_TRACKED_BY_UNIT. */
+  public static final String TRACKED_BY_UNIT_TRANSFER_TEXT = "BATCH_TRACKED_BY_UNIT_TRANSFER";
+
   private static final String PREFIX = "stock.refusal.";
 
   private final LocalizationService localization;
@@ -68,6 +78,29 @@ public class StockRefusals {
 
   public BatchTrackedByUnitException trackedByUnit(String batchCode) {
     return new BatchTrackedByUnitException(text(BatchTrackedByUnitException.CODE, batchCode));
+  }
+
+  /**
+   * A lot with stock units is moved by moving its units: changing the lot's location alone would
+   * leave every unit where it was.
+   */
+  public BatchTrackedByUnitException trackedByUnitTransfer(String batchCode) {
+    return new BatchTrackedByUnitException(text(TRACKED_BY_UNIT_TRANSFER_TEXT, batchCode));
+  }
+
+  /** The destination is not an active, operational location of this tenant. */
+  public StockRefusalException transferTargetInvalid() {
+    return unprocessable(TRANSFER_TARGET_INVALID);
+  }
+
+  /** The stock is already at the destination. */
+  public StockRefusalException transferSameLocation() {
+    return unprocessable(TRANSFER_SAME_LOCATION);
+  }
+
+  /** Nothing of the named lot or unit is physically left to move. */
+  public StockRefusalException transferNothingToMove(String code) {
+    return conflict(TRANSFER_NOTHING_TO_MOVE, code);
   }
 
   public StockRefusalException ownerRequired() {

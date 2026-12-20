@@ -7,8 +7,6 @@ import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.production.common.exception.StockRefusalException;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
 import com.fabricmanagement.production.core.batch.dto.CreateBatchRequest;
-import com.fabricmanagement.production.core.stockunit.domain.PackageType;
-import com.fabricmanagement.production.core.stockunit.domain.StockUnitSourceType;
 import com.fabricmanagement.production.core.stockunit.domain.exception.StockUnitHeldException;
 import com.fabricmanagement.production.core.workorder.domain.WorkOrderStatus;
 import com.fabricmanagement.production.testsupport.UnitStockITSupport;
@@ -238,52 +236,8 @@ class StockUnitMeasureAndReversalIT extends UnitStockITSupport {
 
   /** A released fabric lot counted in metres, with 30 kg rolls of the given lengths. */
   private Fabric fabricLot(String... lengths) {
-    UUID product = UUID.randomUUID();
-    systemJdbc.update(
-        "INSERT INTO production.prod_product (id, tenant_id, uid, product_type, unit, name)"
-            + " VALUES (?, ?, ?, 'FABRIC', 'M', 'Cotton poplin')",
-        product,
-        tenantId,
-        "PM-" + product);
-    BigDecimal total = BigDecimal.ZERO;
-    for (String length : lengths) {
-      total = total.add(new BigDecimal(length));
-    }
-    String code = nextLotCode();
-    UUID lotId =
-        batches
-            .create(
-                CreateBatchRequest.builder()
-                    .productId(product)
-                    .productType(ProductType.FABRIC)
-                    .batchCode(code)
-                    .quantity(total)
-                    .unit("M")
-                    .sourceType(BatchSourceType.INITIAL_STOCK)
-                    .build())
-            .getId();
-    List<UUID> rolls = new java.util.ArrayList<>();
-    for (int index = 0; index < lengths.length; index++) {
-      rolls.add(
-          stockUnits
-              .create(
-                  lotId,
-                  ProductType.FABRIC,
-                  code + "-R" + (index + 1),
-                  null,
-                  PackageType.ROLL,
-                  new BigDecimal("30"),
-                  null,
-                  "KG",
-                  new BigDecimal(lengths[index]),
-                  "M",
-                  null,
-                  StockUnitSourceType.PRODUCTION,
-                  lotId)
-              .getId());
-    }
-    batches.releaseFromQc(lotId);
-    return new Fabric(lotId, List.copyOf(rolls));
+    Lot lot = releasedFabricLot(null, lengths);
+    return new Fabric(lot.id(), lot.bales());
   }
 
   private static void assertRefused(Runnable command, String code) {

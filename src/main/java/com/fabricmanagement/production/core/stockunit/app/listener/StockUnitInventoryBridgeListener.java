@@ -22,14 +22,18 @@ public class StockUnitInventoryBridgeListener {
   /**
    * StockUnit location transfer → InventoryTransaction TRANSFER_OUT + TRANSFER_IN
    *
+   * <p>Both legs record the same quantity in the lot's own unit (TD-122): 125 m for a roll of a lot
+   * counted in metres, never its 30 kg. They are written in the transfer's own transaction, so a
+   * failure of either leg undoes the arrival as well.
+   *
    * <p>Note: This does NOT duplicate BatchTransferredEvent handling. Batch transfer = entire lot
    * moves. StockUnit transfer = single physical unit moves.
    */
   @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
   public void onStockUnitTransferred(StockUnitTransferredEvent event) {
     UUID batchId = event.getBatchId();
-    BigDecimal weight = event.getWeight();
-    String unitStr = event.getUnit();
+    BigDecimal quantity = event.getQuantity();
+    String unitStr = event.getQuantityUnit();
 
     log.debug(
         "Bridging StockUnitTransferredEvent to InventoryTransaction for StockUnit {}",
@@ -39,7 +43,7 @@ public class StockUnitInventoryBridgeListener {
         event.getTenantId(),
         batchId,
         InventoryTransactionType.TRANSFER_OUT,
-        weight,
+        quantity,
         unitStr,
         event.getFromLocationId(),
         event.getStockUnitId(),
@@ -52,7 +56,7 @@ public class StockUnitInventoryBridgeListener {
         event.getTenantId(),
         batchId,
         InventoryTransactionType.TRANSFER_IN,
-        weight,
+        quantity,
         unitStr,
         event.getToLocationId(),
         event.getStockUnitId(),

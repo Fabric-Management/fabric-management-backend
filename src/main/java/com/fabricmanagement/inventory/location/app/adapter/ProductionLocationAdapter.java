@@ -7,6 +7,7 @@ import com.fabricmanagement.inventory.location.dto.WarehouseLocationDto;
 import com.fabricmanagement.production.core.batch.domain.port.LocationValidationResult;
 import com.fabricmanagement.production.core.batch.domain.port.QcLocationValidationResult;
 import com.fabricmanagement.production.core.batch.domain.port.QualityRelocationTarget;
+import com.fabricmanagement.production.core.batch.domain.port.TransferTargetValidationResult;
 import com.fabricmanagement.production.core.batch.domain.port.WarehouseLocationPort;
 import com.fabricmanagement.production.core.batch.domain.port.WarehouseLocationRef;
 import java.util.Collection;
@@ -45,6 +46,22 @@ public class ProductionLocationAdapter implements WarehouseLocationPort {
     WarehouseLocationDto location = warehouseLocationService.getById(locationId);
     boolean validQcLocation = QcRelocationTargetPolicy.isEligible(location);
     return new QcLocationValidationResult(locationId, location.getCode(), validQcLocation);
+  }
+
+  @Override
+  public TransferTargetValidationResult validateTransferTarget(UUID tenantId, UUID locationId) {
+    if (locationId == null) {
+      return new TransferTargetValidationResult(null, null, false);
+    }
+    return warehouseLocationService.findByIds(tenantId, List.of(locationId)).stream()
+        .findFirst()
+        .map(
+            location ->
+                new TransferTargetValidationResult(
+                    locationId,
+                    location.getCode(),
+                    location.isActive() && location.isOperational()))
+        .orElseGet(() -> new TransferTargetValidationResult(locationId, null, false));
   }
 
   @Override

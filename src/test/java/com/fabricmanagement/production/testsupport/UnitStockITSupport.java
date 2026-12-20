@@ -1,6 +1,9 @@
 package com.fabricmanagement.production.testsupport;
 
 import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
+import com.fabricmanagement.inventory.location.app.WarehouseLocationService;
+import com.fabricmanagement.inventory.location.domain.WarehouseLocationType;
+import com.fabricmanagement.inventory.location.dto.CreateWarehouseLocationRequest;
 import com.fabricmanagement.notification.i18n.domain.UserLocaleConfig;
 import com.fabricmanagement.notification.i18n.infra.repository.UserLocaleConfigRepository;
 import com.fabricmanagement.platform.organization.domain.Organization;
@@ -49,6 +52,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -75,6 +84,7 @@ public abstract class UnitStockITSupport extends AbstractFabricAppIntegrationTes
   @Autowired protected WorkOrderUnitReservationService unitReservations;
   @Autowired protected WorkOrderConsumptionService consumptions;
   @Autowired protected QualityDecisionService decisions;
+  @Autowired protected WarehouseLocationService locations;
   @Autowired private TenantClonerService cloner;
   @Autowired private OrganizationRepository organisations;
   @Autowired private RoleRepository roles;
@@ -153,6 +163,11 @@ public abstract class UnitStockITSupport extends AbstractFabricAppIntegrationTes
 
   /** A lot whose bales have the given weights in kilograms, not yet released by quality. */
   protected Lot lot(String... baleWeights) {
+    return lotAt(null, baleWeights);
+  }
+
+  /** The same lot with every bale standing at the given warehouse location. */
+  protected Lot lotAt(UUID locationId, String... baleWeights) {
     BigDecimal total = BigDecimal.ZERO;
     for (String weight : baleWeights) {
       total = total.add(new BigDecimal(weight));
@@ -161,9 +176,101 @@ public abstract class UnitStockITSupport extends AbstractFabricAppIntegrationTes
     UUID lotId = emptyLot(code, total);
     List<UUID> bales = new ArrayList<>();
     for (int index = 0; index < baleWeights.length; index++) {
-      bales.add(bale(lotId, code + "-B" + (index + 1), baleWeights[index]));
+      bales.add(bale(lotId, code + "-B" + (index + 1), baleWeights[index], locationId));
     }
     return new Lot(lotId, code, List.copyOf(bales));
+  }
+
+  /** A released lot whose bales stand at the given warehouse location. */
+  protected Lot releasedLotAt(UUID locationId, String... baleWeights) {
+    Lot lot = lotAt(locationId, baleWeights);
+    batches.releaseFromQc(lot.id());
+    return lot;
+  }
+
+  /**
+   * A released fabric lot counted in metres, with 30 kg rolls of the given lengths in metres at the
+   * given warehouse location. A roll's weight and its length differ on purpose.
+   */
+  protected Lot releasedFabricLot(UUID locationId, String... lengths) {
+    BigDecimal total = BigDecimal.ZERO;
+    for (String length : lengths) {
+      total = total.add(new BigDecimal(length));
+    }
+    String code = nextLotCode();
+    UUID lotId = emptyFabricLot(code, total);
+    List<UUID> rolls = new ArrayList<>();
+    for (int index = 0; index < lengths.length; index++) {
+      rolls.add(roll(lotId, code + "-R" + (index + 1), lengths[index], "M", locationId));
+    }
+    batches.releaseFromQc(lotId);
+    return new Lot(lotId, code, List.copyOf(rolls));
+  }
+
+  /** A fabric lot counted in metres with no roll yet, not released by quality. */
+  protected UUID emptyFabricLot(String code, BigDecimal metres) {
+    UUID product = UUID.randomUUID();
+    systemJdbc.update(
+        "INSERT INTO production.prod_product (id, tenant_id, uid, product_type, unit, name)"
+            + " VALUES (?, ?, ?, 'FABRIC', 'M', 'Cotton poplin')",
+        product,
+        TenantContext.requireTenantId(),
+        "PM-" + product);
+    return batches
+        .create(
+            CreateBatchRequest.builder()
+                .productId(product)
+                .productType(ProductType.FABRIC)
+                .batchCode(code)
+                .quantity(metres)
+                .unit("M")
+                .sourceType(BatchSourceType.INITIAL_STOCK)
+                .build())
+        .getId();
+  }
+
+  /** A 30 kg fabric roll; the length may be absent, or stated in a unit that is not converted. */
+  protected UUID roll(
+      UUID lotId, String barcode, String length, String lengthUnit, UUID locationId) {
+    return stockUnits
+        .create(
+            lotId,
+            ProductType.FABRIC,
+            barcode,
+            null,
+            PackageType.ROLL,
+            new BigDecimal("30"),
+            null,
+            "KG",
+            length == null ? null : new BigDecimal(length),
+            lengthUnit,
+            locationId,
+            StockUnitSourceType.PRODUCTION,
+            lotId)
+        .getId();
+  }
+
+  /**
+   * A released lot counted by quantity alone, with no stock unit, at the given warehouse location.
+   */
+  protected UUID quantityLotAt(UUID locationId, String kilograms) {
+    UUID lotId =
+        batches
+            .create(
+                CreateBatchRequest.builder()
+                    .productId(cottonProductId)
+                    .productType(ProductType.FIBER)
+                    .batchCode(nextLotCode())
+                    .quantity(new BigDecimal(kilograms))
+                    .unit("KG")
+                    .locationId(locationId)
+                    .sourceType(BatchSourceType.INITIAL_STOCK)
+                    .build())
+            .getId();
+    nativeUpdate(
+        "UPDATE production.production_execution_batch SET status = 'AVAILABLE' WHERE id = ?1",
+        lotId);
+    return lotId;
   }
 
   /** The same lot after quality released it: every bale is released, available stock. */
@@ -192,6 +299,10 @@ public abstract class UnitStockITSupport extends AbstractFabricAppIntegrationTes
   }
 
   protected UUID bale(UUID lotId, String barcode, String weight) {
+    return bale(lotId, barcode, weight, null);
+  }
+
+  protected UUID bale(UUID lotId, String barcode, String weight, UUID locationId) {
     return stockUnits
         .create(
             lotId,
@@ -204,10 +315,122 @@ public abstract class UnitStockITSupport extends AbstractFabricAppIntegrationTes
             "KG",
             null,
             null,
-            null,
+            locationId,
             StockUnitSourceType.PRODUCTION,
             lotId)
         .getId();
+  }
+
+  // ── Warehouse locations and transfers ─────────────────────────────────────
+
+  /** An active, operational storage location of the current tenant. */
+  protected UUID location(String name) {
+    return locations
+        .create(
+            CreateWarehouseLocationRequest.builder()
+                .code("LOC-" + UUID.randomUUID().toString().substring(0, 8))
+                .name(name)
+                .type(WarehouseLocationType.WAREHOUSE)
+                .build())
+        .getId();
+  }
+
+  /** The transfer movements of a lot as they were committed: each pair's source leg first. */
+  protected List<Map<String, Object>> transferMovements(UUID lotId) {
+    return systemJdbc.queryForList(
+        "SELECT transaction_type, quantity, unit, location_id, reference_type, reference_id"
+            + " FROM production.production_execution_inventory_transaction"
+            + " WHERE batch_id = ? AND transaction_type IN ('TRANSFER_OUT', 'TRANSFER_IN')"
+            + " ORDER BY transaction_date, transaction_type DESC",
+        lotId);
+  }
+
+  /** Where a lot and each of its units stand, read after commit. */
+  protected Map<String, Object> placement(UUID lotId) {
+    Map<String, Object> placement = new LinkedHashMap<>();
+    placement.put(
+        "lot",
+        systemJdbc.queryForMap(
+            "SELECT location_id, status, version FROM production.production_execution_batch"
+                + " WHERE id = ?",
+            lotId));
+    placement.put(
+        "units",
+        systemJdbc.queryForList(
+            "SELECT id, status, location_id, previous_location_id, current_weight, version"
+                + " FROM production.stock_unit WHERE batch_id = ? ORDER BY id",
+            lotId));
+    return placement;
+  }
+
+  /**
+   * Runs a command while the database refuses the destination leg of every transfer of the current
+   * tenant, so that the second of the two movements fails after the first was written.
+   */
+  protected void whileTheDestinationLegFails(Runnable command) {
+    String name =
+        "sb1_fail_transfer_in_" + TenantContext.requireTenantId().toString().replace("-", "");
+    String table = "production.production_execution_inventory_transaction";
+    systemJdbc.execute(
+        "CREATE OR REPLACE FUNCTION production."
+            + name
+            + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.tenant_id = '"
+            + TenantContext.requireTenantId()
+            + "'::uuid AND NEW.transaction_type = 'TRANSFER_IN' THEN"
+            + " RAISE EXCEPTION 'injected failure of the destination leg'; END IF;"
+            + " RETURN NEW; END $$");
+    try {
+      systemJdbc.execute(
+          "CREATE TRIGGER "
+              + name
+              + " BEFORE INSERT ON "
+              + table
+              + " FOR EACH ROW EXECUTE FUNCTION production."
+              + name
+              + "()");
+      command.run();
+    } finally {
+      systemJdbc.execute("DROP TRIGGER IF EXISTS " + name + " ON " + table);
+      systemJdbc.execute("DROP FUNCTION IF EXISTS production." + name + "()");
+    }
+  }
+
+  /**
+   * Sends the same command on several threads at once, each as the current tenant, and returns what
+   * each attempt threw, or null for an attempt that succeeded.
+   */
+  protected List<Throwable> atOnce(int requests, Runnable command) throws Exception {
+    UUID tenant = TenantContext.requireTenantId();
+    CountDownLatch start = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(requests);
+    try {
+      Callable<Throwable> attempt =
+          () -> {
+            TenantContext.setCurrentTenantId(tenant);
+            TenantContext.setCurrentUserId(TenantContext.SYSTEM_ACTOR_ID);
+            try {
+              start.await();
+              command.run();
+              return null;
+            } catch (RuntimeException refused) {
+              return refused;
+            } finally {
+              TenantContext.clear();
+            }
+          };
+      List<Future<Throwable>> attempts = new ArrayList<>();
+      for (int request = 0; request < requests; request++) {
+        attempts.add(pool.submit(attempt));
+      }
+      start.countDown();
+      List<Throwable> outcomes = new ArrayList<>();
+      for (Future<Throwable> pending : attempts) {
+        outcomes.add(pending.get(30, TimeUnit.SECONDS));
+      }
+      return outcomes;
+    } finally {
+      pool.shutdownNow();
+    }
   }
 
   // ── Work orders ───────────────────────────────────────────────────────────

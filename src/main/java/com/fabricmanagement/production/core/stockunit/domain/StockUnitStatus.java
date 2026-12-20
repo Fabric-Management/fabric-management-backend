@@ -34,7 +34,8 @@ import java.util.Set;
  *
  * <ul>
  *   <li>AVAILABLE → RESERVED, ON_HOLD, QUARANTINE, PARTIAL, IN_TRANSIT, DEPLETED
- *   <li>PARTIAL → AVAILABLE, ON_HOLD, QUARANTINE, DEPLETED
+ *   <li>PARTIAL → AVAILABLE, ON_HOLD, QUARANTINE, IN_TRANSIT, DEPLETED (a part-used bale goes back
+ *       to the store; it arrives as PARTIAL again)
  *   <li>RESERVED → AVAILABLE, IN_TRANSIT, ON_HOLD
  *   <li>IN_TRANSIT → AVAILABLE, PARTIAL
  *   <li>ON_HOLD → AVAILABLE, QUARANTINE, DISPOSED
@@ -130,7 +131,7 @@ public enum StockUnitStatus {
       Map.ofEntries(
           Map.entry(
               AVAILABLE, Set.of(RESERVED, ON_HOLD, QUARANTINE, PARTIAL, IN_TRANSIT, DEPLETED)),
-          Map.entry(PARTIAL, Set.of(AVAILABLE, ON_HOLD, QUARANTINE, DEPLETED)),
+          Map.entry(PARTIAL, Set.of(AVAILABLE, ON_HOLD, QUARANTINE, IN_TRANSIT, DEPLETED)),
           Map.entry(RESERVED, Set.of(AVAILABLE, IN_TRANSIT, ON_HOLD)),
           Map.entry(IN_TRANSIT, Set.of(AVAILABLE, PARTIAL)),
           Map.entry(ON_HOLD, Set.of(AVAILABLE, QUARANTINE, DISPOSED)),

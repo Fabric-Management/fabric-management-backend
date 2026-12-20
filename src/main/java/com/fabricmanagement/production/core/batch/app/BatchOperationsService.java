@@ -69,6 +69,7 @@ public class BatchOperationsService {
   private final FiberBatchSnapshotter fiberBatchSnapshotter;
   private final com.fabricmanagement.production.core.stockunit.app.StockUnitAllocationLedger
       unitLedger;
+  private final com.fabricmanagement.production.core.stockunit.app.StockRefusals stockRefusals;
 
   // ── Blend ─────────────────────────────────────────────────────────────────
 
@@ -515,24 +516,56 @@ public class BatchOperationsService {
 
   // ── Transfer ───────────────────────────────────────────────────────────────
 
-  /** Transfer batch to a new warehouse location. */
+  /**
+   * Transfer a lot that is counted by quantity alone to a new warehouse location.
+   *
+   * <p>What moves is what is physically there (TD-127): the lot's quantity less everything that was
+   * consumed, dispatched or disposed of. Reserved stock is still in the warehouse, so it moves with
+   * the rest; a reservation names the lot and not a place, and stays as it is. Both movement legs
+   * record that one quantity.
+   *
+   * <p>A lot with stock units is refused: its units carry their own locations, and changing the
+   * lot's location would leave every one of them behind. Those lots move unit by unit.
+   *
+   * <p>The lot is read under the stock lock order (stock gate, product, lot), so a competing
+   * transfer or draw waits and then sees the committed state.
+   */
   @Transactional
   public BatchDto transferBatch(UUID batchId, TransferBatchRequest request) {
     UUID tenantId = TenantContext.requireTenantId();
     log.debug(
         "Transferring batch: tenantId={}, batchId={}, request={}", tenantId, batchId, request);
 
-    Batch batch = loadBatch(batchId, tenantId);
+    Batch batch = unitLedger.lockLot(tenantId, batchId);
+    if (unitLedger.isTrackedByUnit(tenantId, batchId)) {
+      throw stockRefusals.trackedByUnitTransfer(batch.getBatchCode());
+    }
+    batch.assertTransferAllowed();
 
     UUID oldLocationId = batch.getLocationId();
-    batch.setLocationId(request.getNewLocationId());
+    UUID newLocationId = request.getNewLocationId();
+    if (newLocationId != null && newLocationId.equals(oldLocationId)) {
+      throw stockRefusals.transferSameLocation();
+    }
+    if (newLocationId == null
+        || !warehouseLocationPort
+            .validateTransferTarget(tenantId, newLocationId)
+            .validTransferTarget()) {
+      throw stockRefusals.transferTargetInvalid();
+    }
+    BigDecimal physicalQuantity = batch.getPhysicalRemainingQuantity();
+    if (physicalQuantity.signum() <= 0) {
+      throw stockRefusals.transferNothingToMove(batch.getBatchCode());
+    }
+
+    batch.setLocationId(newLocationId);
     Batch saved = batchRepository.save(batch);
 
     applicationEventPublisher.publishEvent(
         new BatchTransferredEvent(
             tenantId,
             batchId,
-            batch.getQuantity(),
+            physicalQuantity,
             batch.getUnit(),
             oldLocationId,
             request.getNewLocationId(),

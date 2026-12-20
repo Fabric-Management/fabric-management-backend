@@ -101,6 +101,43 @@ class ProductionLocationAdapterTest {
     verify(warehouseLocationService).findByIds(tenantId, List.of(locationId));
   }
 
+  /** STOCK-BALANCE-1, TD-122 and TD-127: where stock may be moved to. */
+  @Test
+  void acceptsAnActiveOperationalLocationOfTheTenantAsTransferTarget() {
+    UUID tenantId = UUID.randomUUID();
+    UUID locationId = UUID.randomUUID();
+    when(warehouseLocationService.findByIds(tenantId, List.of(locationId)))
+        .thenReturn(List.of(location(locationId, true, true, true, false)));
+
+    var result = adapter.validateTransferTarget(tenantId, locationId);
+
+    assertThat(result.locationId()).isEqualTo(locationId);
+    assertThat(result.locationCode()).isEqualTo("QC-HOLD");
+    assertThat(result.validTransferTarget()).isTrue();
+  }
+
+  @Test
+  void rejectsAnInactiveBlockedOrUnknownLocationAsTransferTargetWithoutThrowing() {
+    UUID tenantId = UUID.randomUUID();
+    UUID inactiveId = UUID.randomUUID();
+    UUID blockedId = UUID.randomUUID();
+    UUID unknownId = UUID.randomUUID();
+    when(warehouseLocationService.findByIds(tenantId, List.of(inactiveId)))
+        .thenReturn(List.of(location(inactiveId, false, true, true, false)));
+    when(warehouseLocationService.findByIds(tenantId, List.of(blockedId)))
+        .thenReturn(List.of(location(blockedId, true, false, true, false)));
+    when(warehouseLocationService.findByIds(tenantId, List.of(unknownId))).thenReturn(List.of());
+
+    assertThat(adapter.validateTransferTarget(tenantId, inactiveId).validTransferTarget())
+        .isFalse();
+    assertThat(adapter.validateTransferTarget(tenantId, blockedId).validTransferTarget()).isFalse();
+    // Another tenant's location is not found by the tenant-scoped read: the same answer.
+    var unknown = adapter.validateTransferTarget(tenantId, unknownId);
+    assertThat(unknown.validTransferTarget()).isFalse();
+    assertThat(unknown.locationCode()).isNull();
+    assertThat(adapter.validateTransferTarget(tenantId, null).validTransferTarget()).isFalse();
+  }
+
   private WarehouseLocationDto location(
       UUID id, boolean active, boolean operational, boolean storage, boolean qualityArea) {
     return WarehouseLocationDto.builder()
