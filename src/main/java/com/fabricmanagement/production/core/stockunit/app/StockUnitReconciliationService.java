@@ -3,17 +3,13 @@ package com.fabricmanagement.production.core.stockunit.app;
 import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
 import com.fabricmanagement.common.infrastructure.tenant.TenantQueryPort;
 import com.fabricmanagement.common.infrastructure.tenant.TenantReference;
-import com.fabricmanagement.production.core.batch.app.BatchPrimaryMeasureService;
-import com.fabricmanagement.production.core.batch.domain.Batch;
-import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
-import com.fabricmanagement.production.core.batch.domain.BatchStatus;
-import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
-import com.fabricmanagement.production.core.batch.domain.PrimaryMeasure;
-import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
-import com.fabricmanagement.production.core.inventory.domain.LotCustodyCheck.Issue;
-import com.fabricmanagement.production.core.stockunit.infra.repository.StockUnitRepository;
-import java.math.BigDecimal;
+import com.fabricmanagement.production.core.stockunit.app.LotCustodyEvidenceService.LotCustody;
+import com.fabricmanagement.production.core.stockunit.app.LotCustodyEvidenceService.Outcome;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -21,28 +17,37 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 /**
- * Nightly comparison of each lot tracked by unit with its stock units. It reports and never writes:
- * a correction is a stock command, made by a person and audited (ADR-0017, TD-126).
+ * Nightly comparison of every lot's counters with its physical units (STOCK-BALANCE-1, ADR-0017
+ * nightly reconciliation). It reads the shared custody evidence of {@link
+ * LotCustodyEvidenceService} and reports each lot whose evidence differs or is incomplete, with its
+ * reason codes.
  *
- * <p>For a lot counted by weight the comparison is:
- *
- * <pre>
- *   quantity − consumed − dispatched − disposed  ==  SUM(stockUnit.currentWeight WHERE status NOT DISPOSED)
- * </pre>
- *
- * Reserved stock remains present. A quantity lot must have no units. An empty open production lot
- * can await its first unit. Missing units on a confirmed lot are incomplete evidence. Length and
- * unsupported measures require a separate comparison.
+ * <p>It never writes: no stock, counter, reservation, link or movement is changed, whatever it
+ * finds. A correction is a stock command, made by a person under the usual locks and audited
+ * (ADR-0017, TD-126). There is no switch that turns corrections on.
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class StockUnitReconciliationService {
 
+  /** How many problem lots a tenant's report keeps; the counts always cover every lot. */
+  static final int REPORTED_FINDINGS = 200;
+
   private final TenantQueryPort tenantQueryPort;
-  private final BatchRepository batchRepository;
-  private final StockUnitRepository stockUnitRepository;
-  private final BatchPrimaryMeasureService primaryMeasureService;
+  private final LotCustodyEvidenceService custody;
+
+  /** What one tenant's run found: a count per outcome and the lots that need a person. */
+  public record Report(UUID tenantId, Map<Outcome, Integer> outcomes, List<LotCustody> findings) {
+    public Report {
+      outcomes = Collections.unmodifiableMap(new EnumMap<>(outcomes));
+      findings = List.copyOf(findings);
+    }
+
+    public int count(Outcome outcome) {
+      return outcomes.getOrDefault(outcome, 0);
+    }
+  }
 
   /** Run every night at 3 AM. */
   @Scheduled(cron = "${application.stockunit.reconciliation-cron:0 0 3 * * ?}")
@@ -52,141 +57,66 @@ public class StockUnitReconciliationService {
     for (TenantReference tenant : tenants) {
       UUID tenantId = tenant.id();
       try {
-        TenantContext.executeInTenantContext(
-            tenantId,
-            () -> {
-              reconcileTenantBatches(tenantId);
-              return null;
-            });
+        TenantContext.executeInTenantContext(tenantId, () -> reconcileTenant(tenantId));
       } catch (Exception e) {
-        log.error("Failed to reconcile StockUnits for tenant {}: {}", tenantId, e.getMessage(), e);
+        log.error(
+            "Failed to reconcile stock custody for tenant {}: {}", tenantId, e.getMessage(), e);
       }
     }
   }
 
-  private void reconcileTenantBatches(UUID tenantId) {
-    // Reconcile batches that are in progress or available
-    List<Batch> activeBatches =
-        batchRepository.findByTenantIdAndStatusIn(
-            tenantId,
-            List.of(BatchStatus.AVAILABLE, BatchStatus.RESERVED, BatchStatus.IN_PROGRESS));
-
-    if (activeBatches == null || activeBatches.isEmpty()) {
-      return;
-    }
-
-    int discrepancyCount = 0;
-    int incompleteCount = 0;
-    int measureSkipCount = 0;
-
-    for (Batch batch : activeBatches) {
-      if (batch.getTrackingMode() == BatchTrackingMode.QUANTITY) {
-        if (stockUnitRepository.existsByTenantIdAndBatchId(tenantId, batch.getId())) {
-          log.warn(
-              "Reconciliation incomplete ({}): tenant={}, batch={}",
-              Issue.UNEXPECTED_UNITS,
-              tenantId,
-              batch.getBatchCode());
-          incompleteCount++;
-        }
-        continue;
-      }
-      if (batch.getTrackingMode() == null) {
-        log.warn(
-            "Reconciliation incomplete ({}): tenant={}, batch={}",
-            Issue.MISSING_TRACKING_MODE,
-            tenantId,
-            batch.getBatchCode());
-        incompleteCount++;
-        continue;
-      }
-      if (!stockUnitRepository.existsByTenantIdAndBatchIdAndIsActiveTrue(tenantId, batch.getId())) {
-        if (batch.getSourceType() == BatchSourceType.INTERNAL_PRODUCTION
-            && batch.getSourceId() != null
-            && batch.getStatus() == BatchStatus.AVAILABLE
-            && batch.getQuantity().signum() == 0
-            && !stockUnitRepository.existsByTenantIdAndBatchId(tenantId, batch.getId())) {
-          log.debug(
-              "Awaiting first output for tenant={}, batch={}", tenantId, batch.getBatchCode());
-          continue;
-        }
-        log.warn(
-            "Reconciliation incomplete ({}): tenant={}, batch={}, physical remainder={} {}",
-            Issue.MISSING_UNITS,
-            tenantId,
-            batch.getBatchCode(),
-            batch.getPhysicalRemainingQuantity(),
-            batch.getUnit());
-        incompleteCount++;
-        continue;
-      }
-      if (!isWeightBased(batch)) {
-        measureSkipCount++;
-        continue;
-      }
-
-      BigDecimal physicalSum =
-          stockUnitRepository.sumCurrentWeightByBatchId(
-              tenantId,
-              batch.getId(),
-              com.fabricmanagement.production.core.stockunit.domain.StockUnitStatus.DISPOSED);
-      if (physicalSum == null) {
-        physicalSum = BigDecimal.ZERO;
-      }
-
-      // Both sides are what is physically present. Reserved stock is still present, so the
-      // reserved quantity is not subtracted on either side.
-      BigDecimal nominalRemaining = batch.getPhysicalRemainingQuantity();
-
-      if (physicalSum.compareTo(nominalRemaining) != 0) {
-        log.warn(
-            "Reconciliation discrepancy found! Tenant: {}, Batch: {}, NominalRemaining: {},"
-                + " PhysicalSum: {}",
-            tenantId,
-            batch.getBatchCode(),
-            nominalRemaining,
-            physicalSum);
-        discrepancyCount++;
-      }
-    }
-
-    if (discrepancyCount > 0 || incompleteCount > 0) {
+  /** Compares every active lot of the current tenant and reports; changes nothing. */
+  public Report reconcileTenant(UUID tenantId) {
+    Map<Outcome, Integer> outcomes = new EnumMap<>(Outcome.class);
+    List<LotCustody> findings = new ArrayList<>();
+    custody.readTenant(
+        tenantId,
+        lot -> {
+          outcomes.merge(lot.outcome(), 1, Integer::sum);
+          if (lot.outcome() == Outcome.DISCREPANCY || lot.outcome() == Outcome.INCOMPLETE) {
+            report(tenantId, lot);
+            if (findings.size() < REPORTED_FINDINGS) {
+              findings.add(lot);
+            }
+          }
+        });
+    Report result = new Report(tenantId, outcomes, findings);
+    int discrepancies = result.count(Outcome.DISCREPANCY);
+    int incomplete = result.count(Outcome.INCOMPLETE);
+    if (discrepancies > 0 || incomplete > 0) {
       log.warn(
-          "Reconciliation completed for tenant {} with {} discrepancies, {} incomplete lots and {}"
-              + " measure skips.",
+          "Stock custody reconciliation for tenant {}: {} discrepancies, {} incomplete, {} matched,"
+              + " {} awaiting their first unit, {} counted by quantity. Nothing was changed.",
           tenantId,
-          discrepancyCount,
-          incompleteCount,
-          measureSkipCount);
-    } else if (measureSkipCount > 0) {
-      log.info(
-          "Reconciliation completed for tenant {} with no discrepancies and {} measure skips.",
-          tenantId,
-          measureSkipCount);
+          discrepancies,
+          incomplete,
+          result.count(Outcome.MATCHED),
+          result.count(Outcome.AWAITING_FIRST_UNIT),
+          result.count(Outcome.NOT_UNIT_TRACKED));
     } else {
-      log.debug("Reconciliation matched perfectly for tenant {}", tenantId);
+      log.debug("Stock custody reconciliation for tenant {}: {}", tenantId, outcomes);
     }
+    return result;
   }
 
-  private boolean isWeightBased(Batch batch) {
-    try {
-      PrimaryMeasure primaryMeasure = primaryMeasureService.primaryMeasure(batch.getProductType());
-      if (primaryMeasure == PrimaryMeasure.WEIGHT) {
-        return true;
-      }
-      log.info(
-          "Reconciliation skipped (dimension mismatch): batch={}, unit={} vs stock-unit weight KG",
-          batch.getBatchCode(),
-          batch.getUnit());
-      return false;
-    } catch (IllegalArgumentException exception) {
-      log.info(
-          "Reconciliation skipped (unsupported primary measure): batch={}, productType={},"
-              + " reason={}",
-          batch.getBatchCode(),
-          batch.getProductType(),
-          exception.getMessage());
-      return false;
-    }
+  private static void report(UUID tenantId, LotCustody lot) {
+    var observed = lot.observed();
+    log.warn(
+        "Stock custody {} ({}): tenant={}, lot={}, mode={}, status={}, physical={} {},"
+            + " present={}, inTransit={}, dispatched={}/{}, disposed={}/{}",
+        lot.outcome(),
+        lot.issues().stream().map(Enum::name).sorted().toList(),
+        tenantId,
+        lot.lotCode(),
+        lot.trackingMode(),
+        lot.status(),
+        lot.physical(),
+        lot.measure(),
+        observed == null ? null : observed.atLocations(),
+        observed == null ? null : observed.inTransit(),
+        observed == null ? null : observed.dispatched(),
+        lot.dispatched(),
+        observed == null ? null : observed.disposed(),
+        lot.disposed());
   }
 }

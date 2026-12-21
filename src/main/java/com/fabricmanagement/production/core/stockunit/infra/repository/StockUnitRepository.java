@@ -67,11 +67,6 @@ public interface StockUnitRepository extends JpaRepository<StockUnit, UUID> {
 
   Page<StockUnit> findByTenantIdAndLocationId(UUID tenantId, UUID locationId, Pageable pageable);
 
-  boolean existsByTenantIdAndBatchIdAndIsActiveTrue(UUID tenantId, UUID batchId);
-
-  /** Physical history, including inactive units. This does not determine tracking mode. */
-  boolean existsByTenantIdAndBatchId(UUID tenantId, UUID batchId);
-
   boolean existsByTenantIdAndBatchIdInAndIsActiveTrue(UUID tenantId, List<UUID> batchIds);
 
   List<StockUnit> findByTenantIdAndBatchIdInAndIsActiveTrue(UUID tenantId, List<UUID> batchIds);
@@ -297,29 +292,6 @@ public interface StockUnitRepository extends JpaRepository<StockUnit, UUID> {
       @Param("statuses") Collection<StockUnitStatus> statuses,
       @Param("qualityGradeId") UUID qualityGradeId,
       @Param("qualityUnassigned") boolean qualityUnassigned);
-
-  /**
-   * Returns the sum of current weights for all non-disposed, active stock units of a batch. Used by
-   * {@code StockUnitReconciliationService} to compare against {@code Batch.quantity}.
-   *
-   * <p>DISPOSED units are excluded because they are write-offs; the Batch quantity is reduced
-   * separately via the disposal flow.
-   *
-   * @param excludedStatus pass {@code StockUnitStatus.DISPOSED} — parameterised for testability
-   */
-  @Query(
-      """
-      SELECT COALESCE(SUM(s.currentWeight), 0)
-      FROM StockUnit s
-      WHERE s.tenantId = :tenantId
-        AND s.batchId  = :batchId
-        AND s.status  <> :excludedStatus
-        AND s.isActive = true
-      """)
-  BigDecimal sumCurrentWeightByBatchId(
-      @Param("tenantId") UUID tenantId,
-      @Param("batchId") UUID batchId,
-      @Param("excludedStatus") StockUnitStatus excludedStatus);
 
   /**
    * Released units of a lot that nobody holds: no active hard allocation, no active soft hold and
