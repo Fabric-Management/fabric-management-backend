@@ -155,6 +155,11 @@ public class LotStockBalanceService {
     LINKS_ON_QUANTITY_LOT,
     /** A reservation of a unit lot names no unit, so where its stock is held is unknown. */
     RESERVATION_WITHOUT_UNITS,
+    // Products
+    /** The product is not one the current tenant can see. */
+    PRODUCT_UNKNOWN,
+    /** A lot's unit cannot be stated in the product's unit, so it cannot be added. */
+    INCOMPATIBLE_UNIT,
     // Dependencies
     PHYSICAL_UNKNOWN,
     RESERVED_UNKNOWN,
@@ -260,6 +265,21 @@ public class LotStockBalanceService {
   public void balancesOfTenant(UUID tenantId, Consumer<LotBalance> sink) {
     requireCurrentTenant(tenantId);
     custody.readTenantPages(tenantId, lots -> page(tenantId, lots).forEach(sink));
+  }
+
+  /**
+   * The balances of every active lot of the named products, a page of at most {@code pageSize} lots
+   * at a time, all from one snapshot. Only those products' lots are read.
+   */
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  public void balancesOfProducts(
+      UUID tenantId,
+      Collection<UUID> productIds,
+      int pageSize,
+      Consumer<List<LotBalance>> pageSink) {
+    requireCurrentTenant(tenantId);
+    custody.readProductPages(
+        tenantId, productIds, pageSize, lots -> pageSink.accept(page(tenantId, lots)));
   }
 
   /** The balances of one page of lots: three more statements, whatever the page holds. */

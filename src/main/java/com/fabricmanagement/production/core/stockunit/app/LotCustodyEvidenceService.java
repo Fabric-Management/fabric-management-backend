@@ -19,6 +19,7 @@ import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -76,6 +77,14 @@ public class LotCustodyEvidenceService {
           + " from production.production_execution_batch b"
           + " where b.tenant_id = :tenant and b.is_active and b.id > :after"
           + " order by b.id limit :limit)\n"
+          + SELECT;
+
+  private static final String PRODUCT_PAGE =
+      "with page as (select "
+          + LOT_COLUMNS
+          + " from production.production_execution_batch b"
+          + " where b.tenant_id = :tenant and b.is_active and b.product_id in (:products)"
+          + " and b.id > :after order by b.id limit :limit)\n"
           + SELECT;
 
   private static final String NAMED_LOTS =
@@ -154,21 +163,51 @@ public class LotCustodyEvidenceService {
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public void readTenantPages(UUID tenantId, Consumer<List<LotCustody>> pageSink) {
     requireCurrentTenant(tenantId);
+    pages(TENANT_PAGE, tenantId, null, PAGE_SIZE, pageSink);
+  }
+
+  /**
+   * The active lots of the named products, a page of at most {@code pageSize} lots at a time, in
+   * one snapshot. Only lots of the requested products are read, never the whole tenant.
+   */
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  public void readProductPages(
+      UUID tenantId,
+      Collection<UUID> productIds,
+      int pageSize,
+      Consumer<List<LotCustody>> pageSink) {
+    requireCurrentTenant(tenantId);
+    if (pageSize < 1 || pageSize > PAGE_SIZE) {
+      throw new IllegalArgumentException("A page holds 1 to " + PAGE_SIZE + " lots");
+    }
+    if (productIds == null || productIds.isEmpty()) {
+      return;
+    }
+    pages(PRODUCT_PAGE, tenantId, List.copyOf(new LinkedHashSet<>(productIds)), pageSize, pageSink);
+  }
+
+  private void pages(
+      String sql,
+      UUID tenantId,
+      List<UUID> productIds,
+      int pageSize,
+      Consumer<List<LotCustody>> pageSink) {
     UUID after = BEFORE_FIRST;
     while (true) {
-      List<Row> rows =
-          rows(
-              entityManager
-                  .createNativeQuery(TENANT_PAGE, Object[].class)
-                  .setParameter("tenant", tenantId)
-                  .setParameter("after", after)
-                  .setParameter("limit", PAGE_SIZE)
-                  .getResultList());
-      List<LotCustody> lots = assemble(rows);
+      var query =
+          entityManager
+              .createNativeQuery(sql, Object[].class)
+              .setParameter("tenant", tenantId)
+              .setParameter("after", after)
+              .setParameter("limit", pageSize);
+      if (productIds != null) {
+        query.setParameter("products", productIds);
+      }
+      List<LotCustody> lots = assemble(rows(query.getResultList()));
       if (!lots.isEmpty()) {
         pageSink.accept(lots);
       }
-      if (lots.size() < PAGE_SIZE) {
+      if (lots.size() < pageSize) {
         return;
       }
       // The database's own order of the ids, not Java's, decides where the next page starts.
