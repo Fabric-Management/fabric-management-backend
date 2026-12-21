@@ -13,6 +13,7 @@ import com.fabricmanagement.production.core.inventory.domain.LotCustodyCheck.Obs
 import com.fabricmanagement.production.core.inventory.domain.LotCustodyCheck.Position;
 import com.fabricmanagement.production.core.inventory.domain.LotCustodyCheck.Result;
 import com.fabricmanagement.production.core.inventory.domain.LotCustodyCheck.UnitFact;
+import com.fabricmanagement.production.core.stockunit.domain.QualityDisposition;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnitStatus;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
@@ -54,9 +55,11 @@ public class LotCustodyEvidenceService {
       """
       select p.id lot_id, p.batch_code, p.tracking_mode, p.status lot_status, p.product_type,
              p.unit lot_unit, p.quantity, p.consumed_quantity, p.dispatched_quantity,
-             p.disposed_quantity,
+             p.disposed_quantity, p.product_id, p.location_id lot_location_id,
+             p.reserved_quantity,
              u.id unit_id, u.status unit_status, u.is_active unit_active, u.location_id,
-             u.current_weight, u.unit weight_unit, u.length, u.length_unit
+             u.current_weight, u.unit weight_unit, u.length, u.length_unit,
+             u.quality_disposition
       from page p
       left join production.stock_unit u on u.tenant_id = :tenant and u.batch_id = p.id
       order by p.id, u.id
@@ -64,7 +67,8 @@ public class LotCustodyEvidenceService {
 
   private static final String LOT_COLUMNS =
       "b.id, b.batch_code, b.tracking_mode, b.status, b.product_type, b.unit, b.quantity,"
-          + " b.consumed_quantity, b.dispatched_quantity, b.disposed_quantity";
+          + " b.consumed_quantity, b.dispatched_quantity, b.disposed_quantity, b.product_id,"
+          + " b.location_id, b.reserved_quantity";
 
   private static final String TENANT_PAGE =
       "with page as (select "
@@ -98,26 +102,40 @@ public class LotCustodyEvidenceService {
     INCOMPLETE
   }
 
-  /** One lot as committed: its counters, the facts about its units and how they compare. */
+  /**
+   * One lot as committed: its counters, the facts about its units and how they compare. {@code
+   * lotUnit} is the lot's own unit as stored; {@code measure} is that unit only when the lot's
+   * measure is resolved. {@code reserved} is the lot's reserved counter, read in the same
+   * statement.
+   */
   public record LotCustody(
       UUID lotId,
       String lotCode,
+      UUID productId,
       BatchTrackingMode trackingMode,
       BatchStatus status,
+      String lotUnit,
       String measure,
+      UUID lotLocationId,
       BigDecimal physical,
+      BigDecimal reserved,
       BigDecimal dispatched,
       BigDecimal disposed,
       List<UnitFact> units,
+      List<UnitState> unitStates,
       Outcome outcome,
       Set<Issue> issues,
       Observation observed) {
 
     public LotCustody {
       units = List.copyOf(units);
+      unitStates = List.copyOf(unitStates);
       issues = Set.copyOf(issues);
     }
   }
+
+  /** A unit's recorded status and quality disposition; null where the stored value is unknown. */
+  public record UnitState(UUID unitId, StockUnitStatus status, QualityDisposition disposition) {}
 
   /**
    * Every active lot of the tenant, in pages, each handed to {@code sink} as it is read. The
@@ -125,6 +143,16 @@ public class LotCustodyEvidenceService {
    */
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public void readTenant(UUID tenantId, Consumer<LotCustody> sink) {
+    readTenantPages(tenantId, page -> page.forEach(sink));
+  }
+
+  /**
+   * The same read, handed over a page at a time, so a caller can read what belongs to a page's lots
+   * in a few statements instead of one per lot. Joined to a caller's transaction, every page comes
+   * from the caller's snapshot.
+   */
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  public void readTenantPages(UUID tenantId, Consumer<List<LotCustody>> pageSink) {
     requireCurrentTenant(tenantId);
     UUID after = BEFORE_FIRST;
     while (true) {
@@ -137,7 +165,9 @@ public class LotCustodyEvidenceService {
                   .setParameter("limit", PAGE_SIZE)
                   .getResultList());
       List<LotCustody> lots = assemble(rows);
-      lots.forEach(sink);
+      if (!lots.isEmpty()) {
+        pageSink.accept(lots);
+      }
       if (lots.size() < PAGE_SIZE) {
         return;
       }
@@ -176,6 +206,9 @@ public class LotCustodyEvidenceService {
       BigDecimal consumed,
       BigDecimal dispatched,
       BigDecimal disposed,
+      UUID productId,
+      UUID lotLocationId,
+      BigDecimal reserved,
       UUID unitId,
       String unitStatus,
       Boolean unitActive,
@@ -183,7 +216,8 @@ public class LotCustodyEvidenceService {
       BigDecimal currentWeight,
       String weightUnit,
       BigDecimal length,
-      String lengthUnit) {}
+      String lengthUnit,
+      String unitDisposition) {}
 
   /** Groups consecutive rows of the same lot, in the order they came. */
   List<LotCustody> assemble(List<Row> rows) {
@@ -219,6 +253,16 @@ public class LotCustodyEvidenceService {
             .filter(row -> row.unitId() != null)
             .map(row -> fact(row, resolution, head.lotUnit(), measure))
             .toList();
+    List<UnitState> states =
+        rows.stream()
+            .filter(row -> row.unitId() != null)
+            .map(
+                row ->
+                    new UnitState(
+                        row.unitId(),
+                        parse(StockUnitStatus.class, row.unitStatus()),
+                        parse(QualityDisposition.class, row.unitDisposition())))
+            .toList();
 
     Outcome outcome;
     Result result;
@@ -233,13 +277,18 @@ public class LotCustodyEvidenceService {
     return new LotCustody(
         head.lotId(),
         head.lotCode(),
+        head.productId(),
         mode,
         parse(BatchStatus.class, head.lotStatus()),
+        head.lotUnit(),
         measure,
+        head.lotLocationId(),
         physical,
+        orZero(head.reserved()),
         dispatched,
         disposed,
         units,
+        states,
         outcome,
         result.issues(),
         result.observed());
@@ -335,13 +384,17 @@ public class LotCustodyEvidenceService {
               (BigDecimal) v[8],
               (BigDecimal) v[9],
               (UUID) v[10],
-              (String) v[11],
-              (Boolean) v[12],
+              (UUID) v[11],
+              (BigDecimal) v[12],
               (UUID) v[13],
-              (BigDecimal) v[14],
-              (String) v[15],
-              (BigDecimal) v[16],
-              (String) v[17]));
+              (String) v[14],
+              (Boolean) v[15],
+              (UUID) v[16],
+              (BigDecimal) v[17],
+              (String) v[18],
+              (BigDecimal) v[19],
+              (String) v[20],
+              (String) v[21]));
     }
     return rows;
   }

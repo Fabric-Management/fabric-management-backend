@@ -290,6 +290,9 @@ class LotCustodyEvidenceServiceTest {
         lot.consumed(),
         lot.dispatched(),
         lot.disposed(),
+        lot.productId(),
+        lot.lotLocationId(),
+        lot.reserved(),
         unit.unitId(),
         unit.status(),
         unit.active(),
@@ -297,7 +300,8 @@ class LotCustodyEvidenceServiceTest {
         unit.weight(),
         "KG",
         unit.length() == null ? null : new BigDecimal(unit.length()),
-        unit.lengthUnit());
+        unit.lengthUnit(),
+        "RELEASED");
   }
 
   private static Row fibreLot(
@@ -330,6 +334,10 @@ class LotCustodyEvidenceServiceTest {
         new BigDecimal(consumed),
         new BigDecimal(dispatched),
         new BigDecimal(disposed),
+        UUID.randomUUID(),
+        STORE,
+        BigDecimal.ZERO,
+        null,
         null,
         null,
         null,
