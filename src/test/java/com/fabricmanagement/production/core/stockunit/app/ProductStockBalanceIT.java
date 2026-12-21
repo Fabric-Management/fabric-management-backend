@@ -314,6 +314,9 @@ class ProductStockBalanceIT extends UnitStockITSupport {
     long many = statements(twenty);
 
     assertThat(many).isEqualTo(one);
+    // At least the products, one custody page and its reservations, links and dispatches: the
+    // statements run with plain JDBC are counted too (TD-171).
+    assertThat(one).isGreaterThanOrEqualTo(5);
     assertThat(products.productsOf(tenantId, twenty))
         .allSatisfy(stock -> assertKnown(stock.physical(), "100"));
   }

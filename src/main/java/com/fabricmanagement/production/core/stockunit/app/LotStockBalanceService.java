@@ -66,7 +66,7 @@ public class LotStockBalanceService {
       select r.id, r.batch_id, r.reserved_quantity, r.consumed_quantity,
              coalesce(r.withdrawn_quantity, 0) withdrawn_quantity, r.unit, r.unit_selection
       from production.production_execution_batch_reservation r
-      where r.tenant_id = :tenant and r.batch_id in (:ids) and r.is_active
+      where r.tenant_id = :tenant and r.batch_id = any(cast(:ids as uuid[])) and r.is_active
         and r.status in ('ACTIVE', 'PARTIALLY_CONSUMED')
       order by r.batch_id, r.id
       """;
@@ -76,7 +76,7 @@ public class LotStockBalanceService {
       select a.id, a.batch_id, a.stock_unit_id, a.batch_reservation_id, a.quantity,
              a.consumed_quantity, a.unit, a.is_active
       from production.stock_unit_allocation a
-      where a.tenant_id = :tenant and a.batch_id in (:ids) and a.status = 'ACTIVE'
+      where a.tenant_id = :tenant and a.batch_id = any(cast(:ids as uuid[])) and a.status = 'ACTIVE'
       order by a.batch_id, a.id
       """;
 
@@ -84,7 +84,7 @@ public class LotStockBalanceService {
       """
       select t.batch_id, t.unit, sum(abs(t.quantity)) quantity
       from production.production_execution_inventory_transaction t
-      where t.tenant_id = :tenant and t.batch_id in (:ids) and t.is_active
+      where t.tenant_id = :tenant and t.batch_id = any(cast(:ids as uuid[])) and t.is_active
         and t.transaction_type = 'SHIPMENT_DISPATCH'
       group by t.batch_id, t.unit
       order by t.batch_id, t.unit
@@ -402,13 +402,24 @@ public class LotStockBalanceService {
     return state.operational() ? LocationCheck.VERIFIED : LocationCheck.BLOCKED;
   }
 
-  @SuppressWarnings("unchecked")
+  /** A page's records with plain JDBC on the session's connection, the ids bound as one array. */
   private List<Object[]> query(String sql, UUID tenantId, List<UUID> lotIds) {
-    return entityManager
-        .createNativeQuery(sql, Object[].class)
-        .setParameter("tenant", tenantId)
-        .setParameter("ids", lotIds)
-        .getResultList();
+    return SessionJdbc.query(
+        entityManager,
+        sql,
+        Map.of("tenant", tenantId, "ids", lotIds),
+        rs -> {
+          int columns = rs.getMetaData().getColumnCount();
+          List<Object[]> rows = new ArrayList<>();
+          while (rs.next()) {
+            Object[] row = new Object[columns];
+            for (int column = 0; column < columns; column++) {
+              row[column] = rs.getObject(column + 1);
+            }
+            rows.add(row);
+          }
+          return rows;
+        });
   }
 
   private static <T> Map<UUID, List<T>> byLot(List<T> records, Function<T, UUID> lot) {

@@ -17,10 +17,14 @@ import com.fabricmanagement.production.core.stockunit.domain.QualityDisposition;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnitStatus;
 import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -52,18 +56,30 @@ public class LotCustodyEvidenceService {
 
   private static final UUID BEFORE_FIRST = new UUID(0L, 0L);
 
+  /**
+   * A page of lots and their units in one statement, so a draw that commits meanwhile is seen
+   * either completely or not at all. Each lot comes once as its own row, followed by one row per
+   * unit with only the unit's columns: the lot's counters are not repeated on every unit (TD-171).
+   */
   private static final String SELECT =
       """
-      select p.id lot_id, p.batch_code, p.tracking_mode, p.status lot_status, p.product_type,
-             p.unit lot_unit, p.quantity, p.consumed_quantity, p.dispatched_quantity,
-             p.disposed_quantity, p.product_id, p.location_id lot_location_id,
-             p.reserved_quantity,
-             u.id unit_id, u.status unit_status, u.is_active unit_active, u.location_id,
-             u.current_weight, u.unit weight_unit, u.length, u.length_unit,
-             u.quality_disposition
-      from page p
-      left join production.stock_unit u on u.tenant_id = :tenant and u.batch_id = p.id
-      order by p.id, u.id
+      select x.* from (
+        select p.id lot_id, null::uuid unit_id, p.batch_code, p.tracking_mode, p.status lot_status,
+               p.product_type, p.unit lot_unit, p.quantity, p.consumed_quantity,
+               p.dispatched_quantity, p.disposed_quantity, p.product_id,
+               p.location_id lot_location_id, p.reserved_quantity,
+               null::varchar unit_status, null::boolean unit_active, null::uuid location_id,
+               null::numeric current_weight, null::varchar weight_unit, null::numeric length,
+               null::varchar length_unit, null::varchar quality_disposition
+        from page p
+        union all
+        select u.batch_id, u.id, null, null, null, null, null, null, null, null, null, null, null,
+               null, u.status, u.is_active, u.location_id, u.current_weight, u.unit, u.length,
+               u.length_unit, u.quality_disposition
+        from page p
+        join production.stock_unit u on u.tenant_id = :tenant and u.batch_id = p.id
+      ) x
+      order by x.lot_id, x.unit_id nulls first
       """;
 
   private static final String LOT_COLUMNS =
@@ -72,7 +88,7 @@ public class LotCustodyEvidenceService {
           + " b.location_id, b.reserved_quantity";
 
   private static final String TENANT_PAGE =
-      "with page as (select "
+      "with page as materialized (select "
           + LOT_COLUMNS
           + " from production.production_execution_batch b"
           + " where b.tenant_id = :tenant and b.is_active and b.id > :after"
@@ -80,18 +96,19 @@ public class LotCustodyEvidenceService {
           + SELECT;
 
   static final String PRODUCT_PAGE =
-      "with page as (select "
+      "with page as materialized (select "
           + LOT_COLUMNS
           + " from production.production_execution_batch b"
-          + " where b.tenant_id = :tenant and b.is_active and b.product_id in (:products)"
+          + " where b.tenant_id = :tenant and b.is_active"
+          + " and b.product_id = any(cast(:products as uuid[]))"
           + " and b.id > :after order by b.id limit :limit)\n"
           + SELECT;
 
   static final String NAMED_LOTS =
-      "with page as (select "
+      "with page as materialized (select "
           + LOT_COLUMNS
           + " from production.production_execution_batch b"
-          + " where b.tenant_id = :tenant and b.is_active and b.id in (:ids))\n"
+          + " where b.tenant_id = :tenant and b.is_active and b.id = any(cast(:ids as uuid[])))\n"
           + SELECT;
 
   private final EntityManager entityManager;
@@ -194,16 +211,14 @@ public class LotCustodyEvidenceService {
       Consumer<List<LotCustody>> pageSink) {
     UUID after = BEFORE_FIRST;
     while (true) {
-      var query =
-          entityManager
-              .createNativeQuery(sql, Object[].class)
-              .setParameter("tenant", tenantId)
-              .setParameter("after", after)
-              .setParameter("limit", pageSize);
+      Map<String, Object> parameters = new HashMap<>();
+      parameters.put("tenant", tenantId);
+      parameters.put("after", after);
+      parameters.put("limit", pageSize);
       if (productIds != null) {
-        query.setParameter("products", productIds);
+        parameters.put("products", productIds);
       }
-      List<LotCustody> lots = assemble(rows(query.getResultList()));
+      List<LotCustody> lots = assemble(read(sql, parameters));
       if (!lots.isEmpty()) {
         pageSink.accept(lots);
       }
@@ -222,13 +237,10 @@ public class LotCustodyEvidenceService {
     if (lotIds == null || lotIds.isEmpty()) {
       return List.of();
     }
-    return assemble(
-        rows(
-            entityManager
-                .createNativeQuery(NAMED_LOTS, Object[].class)
-                .setParameter("tenant", tenantId)
-                .setParameter("ids", lotIds)
-                .getResultList()));
+    Map<String, Object> parameters = new HashMap<>();
+    parameters.put("tenant", tenantId);
+    parameters.put("ids", List.copyOf(new LinkedHashSet<>(lotIds)));
+    return assemble(read(NAMED_LOTS, parameters));
   }
 
   // ── Assembly, kept apart from the SQL so its rules can be tested alone ─────
@@ -406,34 +418,86 @@ public class LotCustodyEvidenceService {
     }
   }
 
-  @SuppressWarnings("unchecked")
-  private static List<Row> rows(List<?> result) {
-    List<Row> rows = new ArrayList<>(result.size());
-    for (Object[] v : (List<Object[]>) result) {
+  /** Runs a page statement with plain JDBC on the session's connection (TD-171). */
+  private List<Row> read(String sql, Map<String, Object> parameters) {
+    return SessionJdbc.query(entityManager, sql, parameters, LotCustodyEvidenceService::rows);
+  }
+
+  /**
+   * The rows of a page statement as {@link Row}s: each unit row carries its lot's counters, and a
+   * lot without units gives one row without a unit, as a left join would.
+   */
+  static List<Row> rows(ResultSet rs) throws SQLException {
+    List<Row> rows = new ArrayList<>();
+    Row lot = null;
+    boolean lotHasUnits = false;
+    while (rs.next()) {
+      UUID lotId = rs.getObject(1, UUID.class);
+      UUID unitId = rs.getObject(2, UUID.class);
+      if (unitId == null) {
+        if (lot != null && !lotHasUnits) {
+          rows.add(lot);
+        }
+        lot =
+            new Row(
+                lotId,
+                rs.getString(3),
+                rs.getString(4),
+                rs.getString(5),
+                rs.getString(6),
+                rs.getString(7),
+                rs.getBigDecimal(8),
+                rs.getBigDecimal(9),
+                rs.getBigDecimal(10),
+                rs.getBigDecimal(11),
+                rs.getObject(12, UUID.class),
+                rs.getObject(13, UUID.class),
+                rs.getBigDecimal(14),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null);
+        lotHasUnits = false;
+        continue;
+      }
+      if (lot == null || !lot.lotId().equals(lotId)) {
+        throw new IllegalStateException("A unit row came before its lot: " + unitId);
+      }
+      boolean activeValue = rs.getBoolean(16);
+      Boolean active = rs.wasNull() ? null : activeValue;
       rows.add(
           new Row(
-              (UUID) v[0],
-              (String) v[1],
-              (String) v[2],
-              (String) v[3],
-              (String) v[4],
-              (String) v[5],
-              (BigDecimal) v[6],
-              (BigDecimal) v[7],
-              (BigDecimal) v[8],
-              (BigDecimal) v[9],
-              (UUID) v[10],
-              (UUID) v[11],
-              (BigDecimal) v[12],
-              (UUID) v[13],
-              (String) v[14],
-              (Boolean) v[15],
-              (UUID) v[16],
-              (BigDecimal) v[17],
-              (String) v[18],
-              (BigDecimal) v[19],
-              (String) v[20],
-              (String) v[21]));
+              lot.lotId(),
+              lot.lotCode(),
+              lot.trackingMode(),
+              lot.lotStatus(),
+              lot.productType(),
+              lot.lotUnit(),
+              lot.quantity(),
+              lot.consumed(),
+              lot.dispatched(),
+              lot.disposed(),
+              lot.productId(),
+              lot.lotLocationId(),
+              lot.reserved(),
+              unitId,
+              rs.getString(15),
+              active,
+              rs.getObject(17, UUID.class),
+              rs.getBigDecimal(18),
+              rs.getString(19),
+              rs.getBigDecimal(20),
+              rs.getString(21),
+              rs.getString(22)));
+      lotHasUnits = true;
+    }
+    if (lot != null && !lotHasUnits) {
+      rows.add(lot);
     }
     return rows;
   }

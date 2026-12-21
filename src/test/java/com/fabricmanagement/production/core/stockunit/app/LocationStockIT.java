@@ -344,6 +344,9 @@ class LocationStockIT extends UnitStockITSupport {
     long many = statementsForAPage(50);
 
     assertThat(many).isEqualTo(few);
+    // At least the lot ids, the location, one custody page and its reservations, links and
+    // dispatches: the statements run with plain JDBC are counted too (TD-171).
+    assertThat(few).isGreaterThanOrEqualTo(6);
   }
 
   @Test
