@@ -11,6 +11,7 @@ import com.fabricmanagement.production.core.stockunit.app.LotCustodyEvidenceServ
 import com.fabricmanagement.production.core.stockunit.app.LotStockBalanceService.Coverage;
 import com.fabricmanagement.production.core.stockunit.app.LotStockBalanceService.Figure;
 import com.fabricmanagement.production.core.stockunit.app.LotStockBalanceService.Gap;
+import com.fabricmanagement.production.core.stockunit.app.LotStockBalanceService.LocationCheck;
 import com.fabricmanagement.production.core.stockunit.app.LotStockBalanceService.LotBalance;
 import com.fabricmanagement.production.core.stockunit.app.LotStockBalanceService.Place;
 import com.fabricmanagement.production.core.stockunit.app.LotStockBalanceService.PlaceStock;
@@ -229,6 +230,7 @@ class ProductStockBalanceServiceTest {
     return new PlaceStock(
         place,
         location,
+        location == null ? LocationCheck.NONE : LocationCheck.VERIFIED,
         quantity,
         BigDecimal.ZERO,
         Figure.known(BigDecimal.ZERO),

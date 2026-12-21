@@ -79,7 +79,7 @@ public class LotCustodyEvidenceService {
           + " order by b.id limit :limit)\n"
           + SELECT;
 
-  private static final String PRODUCT_PAGE =
+  static final String PRODUCT_PAGE =
       "with page as (select "
           + LOT_COLUMNS
           + " from production.production_execution_batch b"
@@ -87,7 +87,7 @@ public class LotCustodyEvidenceService {
           + " and b.id > :after order by b.id limit :limit)\n"
           + SELECT;
 
-  private static final String NAMED_LOTS =
+  static final String NAMED_LOTS =
       "with page as (select "
           + LOT_COLUMNS
           + " from production.production_execution_batch b"

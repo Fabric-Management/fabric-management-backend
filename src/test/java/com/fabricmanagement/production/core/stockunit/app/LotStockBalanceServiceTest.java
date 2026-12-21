@@ -5,12 +5,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
 import com.fabricmanagement.production.core.batch.app.BatchPrimaryMeasureService;
+import com.fabricmanagement.production.core.batch.domain.port.WarehouseLocationState;
 import com.fabricmanagement.production.core.stockunit.app.LotCustodyEvidenceService.LotCustody;
 import com.fabricmanagement.production.core.stockunit.app.LotCustodyEvidenceService.Row;
 import com.fabricmanagement.production.core.stockunit.app.LotStockBalanceService.Dispatch;
 import com.fabricmanagement.production.core.stockunit.app.LotStockBalanceService.Figure;
 import com.fabricmanagement.production.core.stockunit.app.LotStockBalanceService.Gap;
 import com.fabricmanagement.production.core.stockunit.app.LotStockBalanceService.Link;
+import com.fabricmanagement.production.core.stockunit.app.LotStockBalanceService.LocationCheck;
 import com.fabricmanagement.production.core.stockunit.app.LotStockBalanceService.LotBalance;
 import com.fabricmanagement.production.core.stockunit.app.LotStockBalanceService.Place;
 import com.fabricmanagement.production.core.stockunit.app.LotStockBalanceService.PlaceStock;
@@ -19,6 +21,7 @@ import com.fabricmanagement.production.core.stockunit.app.LotStockBalanceService
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -36,7 +39,7 @@ class LotStockBalanceServiceTest {
   private final BatchPrimaryMeasureService measures = new BatchPrimaryMeasureService();
   private final LotCustodyEvidenceService custody = new LotCustodyEvidenceService(null, measures);
   private final LotStockBalanceService balances =
-      new LotStockBalanceService(null, custody, measures);
+      new LotStockBalanceService(null, custody, measures, null);
 
   @AfterEach
   void clearTenant() {
@@ -435,6 +438,95 @@ class LotStockBalanceServiceTest {
   // ── Fixtures ───────────────────────────────────────────────────────────────
 
   private UUID lotId;
+
+  // ── Locations checked with the location module (TD-158) ─────────────────────
+
+  @Test
+  void aBlockedLocationStillHoldsItsStockAndIsNoGap() {
+    // Blocked or under maintenance: nothing moves in, but the stock there is real and counted.
+    LotBalance balance =
+        balanceAt(
+            custody(fibreLot("500", "0", "0", "0", "0"), bale("500", STORE)),
+            Map.of(STORE, LocationCheck.BLOCKED));
+
+    assertKnown(balance.physical(), "500");
+    assertThat(balance.placement().reliability()).isEqualTo(Reliability.KNOWN);
+    assertThat(place(balance, Place.LOCATION, STORE).location()).isEqualTo(LocationCheck.BLOCKED);
+    assertKnown(place(balance, Place.LOCATION, STORE).unreserved(), "500");
+  }
+
+  @Test
+  void unitsAtADeactivatedLocationKeepTheirStockAndMakePlacementIncomplete() {
+    LotBalance balance =
+        balanceAt(
+            custody(fibreLot("750", "0", "0", "0", "0"), bale("500", STORE), bale("250", SHED)),
+            Map.of(STORE, LocationCheck.VERIFIED, SHED, LocationCheck.INACTIVE));
+
+    assertKnown(balance.physical(), "750");
+    assertThat(balance.placement().reliability()).isEqualTo(Reliability.INCOMPLETE);
+    assertThat(balance.placement().gaps()).containsExactly(Gap.LOCATION_INACTIVE);
+    PlaceStock shed = place(balance, Place.LOCATION, SHED);
+    assertThat(shed.location()).isEqualTo(LocationCheck.INACTIVE);
+    assertThat(shed.physical()).isEqualByComparingTo("250");
+    assertThat(place(balance, Place.LOCATION, STORE).location()).isEqualTo(LocationCheck.VERIFIED);
+  }
+
+  @Test
+  void aQuantityLotAtAnUnknownLocationKeepsItsStockAndSaysTheLocationIsNotFound() {
+    // Removed, or another tenant's: the answer is the same and the stock is not lost.
+    LotBalance balance =
+        balanceAt(
+            custody(quantityLot("100", "0", "0", "0", "10", STORE, "AVAILABLE")),
+            Map.of(STORE, LocationCheck.NOT_FOUND),
+            List.of(reservation("10", "0", "0", "KG", false)));
+
+    assertKnown(balance.physical(), "100");
+    assertKnown(balance.reserved(), "10");
+    assertThat(balance.placement().gaps()).containsExactly(Gap.LOCATION_NOT_FOUND);
+    PlaceStock store = place(balance, Place.LOCATION, STORE);
+    assertThat(store.location()).isEqualTo(LocationCheck.NOT_FOUND);
+    assertThat(store.physical()).isEqualByComparingTo("100");
+    assertKnown(store.unreserved(), "90");
+  }
+
+  @Test
+  void aUnitOnItsWayNamesNoLocationToCheck() {
+    LotBalance balance =
+        balanceAt(
+            custody(
+                fibreLot("500", "0", "0", "0", "0"),
+                bale(UUID.randomUUID(), "500", "IN_TRANSIT", STORE)),
+            Map.of(STORE, LocationCheck.NOT_FOUND));
+
+    assertThat(balance.placement().reliability()).isEqualTo(Reliability.KNOWN);
+    assertThat(place(balance, Place.IN_TRANSIT, null).location()).isEqualTo(LocationCheck.NONE);
+  }
+
+  @Test
+  void aLocationIsCheckedByItsActiveAndOperationalFlags() {
+    UUID id = UUID.randomUUID();
+    assertThat(LotStockBalanceService.checkOf(null)).isEqualTo(LocationCheck.NOT_FOUND);
+    assertThat(LotStockBalanceService.checkOf(new WarehouseLocationState(id, "A", false, false)))
+        .isEqualTo(LocationCheck.INACTIVE);
+    assertThat(LotStockBalanceService.checkOf(new WarehouseLocationState(id, "A", true, false)))
+        .isEqualTo(LocationCheck.BLOCKED);
+    assertThat(LotStockBalanceService.checkOf(new WarehouseLocationState(id, "A", true, true)))
+        .isEqualTo(LocationCheck.VERIFIED);
+  }
+
+  private LotBalance balanceAt(LotCustody lot, Map<UUID, LocationCheck> checks) {
+    return balanceAt(lot, checks, List.of());
+  }
+
+  private LotBalance balanceAt(
+      LotCustody lot, Map<UUID, LocationCheck> checks, List<Reservation> reservations) {
+    return balances.compose(
+        lot,
+        reservations,
+        List.of(),
+        List.of(),
+        id -> checks.getOrDefault(id, LocationCheck.NOT_FOUND));
+  }
 
   private LotBalance balance(
       LotCustody lot, List<Reservation> reservations, List<Link> links, List<Dispatch> dispatches) {

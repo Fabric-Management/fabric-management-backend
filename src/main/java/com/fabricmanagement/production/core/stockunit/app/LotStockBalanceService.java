@@ -5,6 +5,8 @@ import com.fabricmanagement.production.core.batch.app.BatchPrimaryMeasureService
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
 import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.PrimaryMeasure;
+import com.fabricmanagement.production.core.batch.domain.port.WarehouseLocationPort;
+import com.fabricmanagement.production.core.batch.domain.port.WarehouseLocationState;
 import com.fabricmanagement.production.core.inventory.domain.LotCustodyCheck.Issue;
 import com.fabricmanagement.production.core.inventory.domain.LotCustodyCheck.Position;
 import com.fabricmanagement.production.core.inventory.domain.LotCustodyCheck.UnitFact;
@@ -59,7 +61,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class LotStockBalanceService {
 
-  private static final String RESERVATIONS =
+  static final String RESERVATIONS =
       """
       select r.id, r.batch_id, r.reserved_quantity, r.consumed_quantity,
              coalesce(r.withdrawn_quantity, 0) withdrawn_quantity, r.unit, r.unit_selection
@@ -69,7 +71,7 @@ public class LotStockBalanceService {
       order by r.batch_id, r.id
       """;
 
-  private static final String LINKS =
+  static final String LINKS =
       """
       select a.id, a.batch_id, a.stock_unit_id, a.batch_reservation_id, a.quantity,
              a.consumed_quantity, a.unit, a.is_active
@@ -78,7 +80,7 @@ public class LotStockBalanceService {
       order by a.batch_id, a.id
       """;
 
-  private static final String DISPATCHES =
+  static final String DISPATCHES =
       """
       select t.batch_id, t.unit, sum(abs(t.quantity)) quantity
       from production.production_execution_inventory_transaction t
@@ -103,6 +105,7 @@ public class LotStockBalanceService {
   private final EntityManager entityManager;
   private final LotCustodyEvidenceService custody;
   private final BatchPrimaryMeasureService measures;
+  private final WarehouseLocationPort locations;
 
   /** Whether a figure can be relied on. */
   public enum Reliability {
@@ -130,6 +133,10 @@ public class LotStockBalanceService {
     LOT_LOCATION_UNKNOWN,
     /** Some units have no location. */
     UNITS_WITHOUT_LOCATION,
+    /** Stock is recorded at a location the tenant has deactivated (TD-158). */
+    LOCATION_INACTIVE,
+    /** Stock is recorded at a location the tenant does not have: removed or another's (TD-158). */
+    LOCATION_NOT_FOUND,
     // Reservations and unit links
     /** A reservation's unit cannot be stated in the lot's unit. */
     RESERVATION_UNIT_UNRESOLVED,
@@ -207,12 +214,33 @@ public class LotStockBalanceService {
   }
 
   /**
+   * What the location module says about the location a place names (TD-158). Only {@code VERIFIED}
+   * and {@code BLOCKED} are places the tenant has and uses; a blocked place still holds its stock.
+   * An inactive or unknown location never removes stock: the place is kept and its evidence is
+   * reported as incomplete.
+   */
+  public enum LocationCheck {
+    /** Active and operational. */
+    VERIFIED,
+    /** Active, but blocked or under maintenance. The stock is there; nothing moves in. */
+    BLOCKED,
+    /** One of the tenant's locations that has been deactivated. */
+    INACTIVE,
+    /** Not one of the tenant's locations: removed, or another tenant's. */
+    NOT_FOUND,
+    /** In transit or unlocated: no location is named. */
+    NONE
+  }
+
+  /**
    * The stock of a lot at one place. Physical and withheld quantities are recorded facts; reserved
-   * and unreserved quantities carry their own reliability.
+   * and unreserved quantities carry their own reliability. {@code location} is what the location
+   * module says about {@code locationId}.
    */
   public record PlaceStock(
       Place place,
       UUID locationId,
+      LocationCheck location,
       BigDecimal physical,
       BigDecimal withheld,
       Figure reserved,
@@ -282,7 +310,10 @@ public class LotStockBalanceService {
         tenantId, productIds, pageSize, lots -> pageSink.accept(page(tenantId, lots)));
   }
 
-  /** The balances of one page of lots: three more statements, whatever the page holds. */
+  /**
+   * The balances of one page of lots: reservations, links, dispatch movements and the states of the
+   * locations named, four more statements whatever the page holds.
+   */
   private List<LotBalance> page(UUID tenantId, List<LotCustody> lots) {
     if (lots.isEmpty()) {
       return List.of();
@@ -325,6 +356,7 @@ public class LotStockBalanceService {
                 .map(v -> new Dispatch((UUID) v[0], (String) v[1], (BigDecimal) v[2]))
                 .toList(),
             Dispatch::lotId);
+    Function<UUID, LocationCheck> checks = locationChecks(tenantId, lots);
     return lots.stream()
         .map(
             lot ->
@@ -332,8 +364,42 @@ public class LotStockBalanceService {
                     lot,
                     reservations.getOrDefault(lot.lotId(), List.of()),
                     links.getOrDefault(lot.lotId(), List.of()),
-                    dispatches.getOrDefault(lot.lotId(), List.of())))
+                    dispatches.getOrDefault(lot.lotId(), List.of()),
+                    checks))
         .toList();
+  }
+
+  /** The state of every location the page's lots name, in one read of the location module. */
+  private Function<UUID, LocationCheck> locationChecks(UUID tenantId, List<LotCustody> lots) {
+    Set<UUID> named = new java.util.HashSet<>();
+    for (LotCustody lot : lots) {
+      if (lot.trackingMode() == BatchTrackingMode.UNIT) {
+        lot.units().stream()
+            .filter(fact -> fact.position() == Position.AT_LOCATION && fact.locationId() != null)
+            .forEach(fact -> named.add(fact.locationId()));
+      } else if (lot.lotLocationId() != null) {
+        named.add(lot.lotLocationId());
+      }
+    }
+    if (named.isEmpty()) {
+      return id -> LocationCheck.NOT_FOUND;
+    }
+    Map<UUID, WarehouseLocationState> states =
+        locations.findLocationStates(tenantId, named).stream()
+            .collect(
+                Collectors.toMap(
+                    WarehouseLocationState::id, state -> state, (first, second) -> first));
+    return id -> checkOf(states.get(id));
+  }
+
+  static LocationCheck checkOf(WarehouseLocationState state) {
+    if (state == null) {
+      return LocationCheck.NOT_FOUND;
+    }
+    if (!state.active()) {
+      return LocationCheck.INACTIVE;
+    }
+    return state.operational() ? LocationCheck.VERIFIED : LocationCheck.BLOCKED;
   }
 
   @SuppressWarnings("unchecked")
@@ -384,9 +450,19 @@ public class LotStockBalanceService {
   /** The total of a lot's dispatch movements in one unit. */
   record Dispatch(UUID lotId, String unit, BigDecimal quantity) {}
 
-  /** One lot's balance from its custody evidence and the records that belong to it. */
+  /** One lot's balance with every named location taken as verified; for tests of the arithmetic. */
   LotBalance compose(
       LotCustody lot, List<Reservation> reservations, List<Link> links, List<Dispatch> dispatches) {
+    return compose(lot, reservations, links, dispatches, id -> LocationCheck.VERIFIED);
+  }
+
+  /** One lot's balance from its custody evidence and the records that belong to it. */
+  LotBalance compose(
+      LotCustody lot,
+      List<Reservation> reservations,
+      List<Link> links,
+      List<Dispatch> dispatches,
+      Function<UUID, LocationCheck> checks) {
     String unit = measures.normalizeUnit(lot.lotUnit());
     Optional<PrimaryMeasure> dimension = dimensionOf(lot);
     boolean byUnit = lot.trackingMode() == BatchTrackingMode.UNIT;
@@ -416,7 +492,8 @@ public class LotStockBalanceService {
           lot.issues().contains(Issue.UNKNOWN_LOCATION)
               ? new Coverage(Reliability.INCOMPLETE, Set.of(Gap.UNITS_WITHOUT_LOCATION))
               : new Coverage(Reliability.KNOWN, Set.of());
-      places = unitPlaces(lot, factByUnit, stateByUnit, holds);
+      places = unitPlaces(lot, factByUnit, stateByUnit, holds, checks);
+      placement = withLocationGaps(placement, places);
       withheld =
           Figure.known(
               places.stream().map(PlaceStock::withheld).reduce(BigDecimal.ZERO, BigDecimal::add));
@@ -435,10 +512,12 @@ public class LotStockBalanceService {
                   new PlaceStock(
                       location == null ? Place.UNLOCATED : Place.LOCATION,
                       location,
+                      location == null ? LocationCheck.NONE : checks.apply(location),
                       physical.value(),
                       kept,
                       reserved,
                       unreserved));
+      placement = withLocationGaps(placement, places);
       withheld = Figure.known(kept);
     }
 
@@ -629,11 +708,31 @@ public class LotStockBalanceService {
     private BigDecimal reserved = BigDecimal.ZERO;
   }
 
+  /**
+   * A place at an inactive or unknown location keeps its stock and makes the lot's placement
+   * incomplete. A blocked location is a real place and is no gap.
+   */
+  private static Coverage withLocationGaps(Coverage placement, List<PlaceStock> places) {
+    Set<Gap> gaps = EnumSet.noneOf(Gap.class);
+    gaps.addAll(placement.gaps());
+    for (PlaceStock place : places) {
+      if (place.location() == LocationCheck.INACTIVE) {
+        gaps.add(Gap.LOCATION_INACTIVE);
+      } else if (place.location() == LocationCheck.NOT_FOUND) {
+        gaps.add(Gap.LOCATION_NOT_FOUND);
+      }
+    }
+    return gaps.isEmpty()
+        ? new Coverage(Reliability.KNOWN, Set.of())
+        : new Coverage(Reliability.INCOMPLETE, gaps);
+  }
+
   private static List<PlaceStock> unitPlaces(
       LotCustody lot,
       Map<UUID, UnitFact> factByUnit,
       Map<UUID, UnitState> stateByUnit,
-      Holds holds) {
+      Holds holds,
+      Function<UUID, LocationCheck> checks) {
     boolean wholeLotHeld = lot.status() == BatchStatus.ON_HOLD;
     Map<PlaceKey, PlaceTotals> totals = new LinkedHashMap<>();
     for (UnitFact fact : factByUnit.values()) {
@@ -671,6 +770,9 @@ public class LotStockBalanceService {
           new PlaceStock(
               entry.getKey().place(),
               entry.getKey().locationId(),
+              entry.getKey().place() == Place.LOCATION
+                  ? checks.apply(entry.getKey().locationId())
+                  : LocationCheck.NONE,
               place.physical,
               place.withheld,
               reserved,

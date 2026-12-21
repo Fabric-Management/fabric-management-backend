@@ -50,7 +50,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ProductStockBalanceService {
 
-  private static final String PRODUCTS =
+  static final String PRODUCTS =
       """
       select p.id, p.product_type, p.unit
       from production.prod_product p
