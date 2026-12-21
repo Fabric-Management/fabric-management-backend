@@ -7,11 +7,14 @@ import com.fabricmanagement.production.core.inventory.domain.LotCustodyCheck.Iss
 import com.fabricmanagement.production.core.inventory.domain.LotCustodyCheck.Position;
 import com.fabricmanagement.production.core.inventory.domain.LotCustodyCheck.UnitFact;
 import java.math.BigDecimal;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class LotCustodyCheckTest {
+
+  private static final BigDecimal TEN = BigDecimal.TEN;
 
   private final UUID source = UUID.randomUUID();
 
@@ -103,5 +106,57 @@ class LotCustodyCheckTest {
     var missing = new UnitFact(UUID.randomUUID(), Position.DISPOSED, null, "M", null);
     assertThat(lot("0", "0", "0").compare(List.of(missing)).issues())
         .contains(Issue.UNKNOWN_LOCATION, Issue.INVALID_QUANTITY);
+  }
+
+  @Test
+  void anInactiveUnitIsReportedAndNeverCounted() {
+    var hidden = new UnitFact(UUID.randomUUID(), Position.AT_LOCATION, source, "M", TEN, false);
+    var result = lot("20", "0", "0").compare(List.of(metres(Position.AT_LOCATION, "10"), hidden));
+    // Counting the hidden roll would make the lot look complete; it is evidence that cannot be
+    // relied on, so the 10 m it would add stay missing.
+    assertThat(result.issues())
+        .containsExactlyInAnyOrder(Issue.INACTIVE_UNIT, Issue.PHYSICAL_MISMATCH);
+    assertThat(result.observed().atLocations()).isEqualByComparingTo("10");
+  }
+
+  @Test
+  void anExitThatNoUnitRecordsIsMissingEvidenceNotADifference() {
+    // 100 m dispatched with every roll still on the shelf: the shipment retired no roll (TD-123).
+    var result = lot("0", "100", "0").compare(List.of(metres(Position.AT_LOCATION, "100")));
+    assertThat(result.issues())
+        .containsExactlyInAnyOrder(Issue.DISPATCH_EVIDENCE_MISSING, Issue.PHYSICAL_MISMATCH);
+    assertThat(result.issues()).doesNotContain(Issue.DISPATCH_MISMATCH);
+
+    var unprovenDisposal = lot("0", "0", "5").compare(List.of(metres(Position.DEPLETED, "0")));
+    assertThat(unprovenDisposal.issues()).containsExactly(Issue.DISPOSAL_EVIDENCE_MISSING);
+  }
+
+  @Test
+  void aLotWithoutItsOwnMeasureCannotBeCompared() {
+    var unresolved =
+        new LotCustodyCheck(
+            BatchTrackingMode.UNIT, null, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO);
+    var result = unresolved.compare(List.of(metres(Position.AT_LOCATION, "10")));
+    assertThat(result.issues()).containsExactly(Issue.MEASURE_UNRESOLVED);
+    assertThat(result.observed()).isNull();
+  }
+
+  @Test
+  void heldStockIsPresentAndAnExitThatUnitsRecordMustMatchExactly() {
+    var result =
+        lot("35", "30", "5")
+            .compare(
+                List.of(
+                    metres(Position.AT_LOCATION, "35"),
+                    metres(Position.DISPATCHED, "25"),
+                    metres(Position.DISPOSED, "5")));
+    assertThat(result.issues()).containsExactly(Issue.DISPATCH_MISMATCH);
+  }
+
+  @Test
+  void onlyDifferencesBetweenCompleteEvidenceAreDiscrepancies() {
+    assertThat(EnumSet.allOf(Issue.class).stream().filter(Issue::isDiscrepancy))
+        .containsExactlyInAnyOrder(
+            Issue.PHYSICAL_MISMATCH, Issue.DISPATCH_MISMATCH, Issue.DISPOSAL_MISMATCH);
   }
 }

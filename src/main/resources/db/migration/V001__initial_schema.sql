@@ -2364,6 +2364,9 @@ CREATE INDEX idx_exec_batch_product_id ON production.production_execution_batch(
 CREATE INDEX idx_exec_batch_code ON production.production_execution_batch(batch_code);
 CREATE INDEX idx_exec_batch_status ON production.production_execution_batch(status);
 CREATE INDEX idx_exec_batch_location ON production.production_execution_batch(location_id);
+-- STOCK-BALANCE-1 location pages: active quantity lots at a location, in lot id order.
+CREATE INDEX idx_exec_batch_tenant_location_active
+    ON production.production_execution_batch(tenant_id, location_id, id) WHERE is_active;
 CREATE INDEX idx_batch_parent_batch_id ON production.production_execution_batch(parent_batch_id) WHERE parent_batch_id IS NOT NULL;
 CREATE INDEX idx_batch_quality_standard ON production.production_execution_batch(quality_standard_id);
 
@@ -6736,6 +6739,10 @@ CREATE INDEX IF NOT EXISTS idx_stock_unit_tenant_batch_status
 
 CREATE INDEX IF NOT EXISTS idx_stock_unit_tenant_location_status
     ON production.stock_unit(tenant_id, location_id, status);
+
+-- STOCK-BALANCE-1 location pages: active units at a location, in lot id order.
+CREATE INDEX IF NOT EXISTS idx_stock_unit_tenant_location_batch
+    ON production.stock_unit(tenant_id, location_id, batch_id) WHERE is_active;
 
 CREATE INDEX IF NOT EXISTS idx_stock_unit_tenant_grade
     ON production.stock_unit(tenant_id, quality_grade_id);

@@ -10,6 +10,7 @@ import com.fabricmanagement.production.core.batch.domain.port.QualityRelocationT
 import com.fabricmanagement.production.core.batch.domain.port.TransferTargetValidationResult;
 import com.fabricmanagement.production.core.batch.domain.port.WarehouseLocationPort;
 import com.fabricmanagement.production.core.batch.domain.port.WarehouseLocationRef;
+import com.fabricmanagement.production.core.batch.domain.port.WarehouseLocationState;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
@@ -71,6 +72,20 @@ public class ProductionLocationAdapter implements WarehouseLocationPort {
             location ->
                 new QualityRelocationTarget(
                     location.getId(), location.getCode(), location.getName(), location.getPath()))
+        .toList();
+  }
+
+  @Override
+  public List<WarehouseLocationState> findLocationStates(
+      UUID tenantId, Collection<UUID> locationIds) {
+    return warehouseLocationService.findByIds(tenantId, locationIds).stream()
+        .map(
+            location ->
+                new WarehouseLocationState(
+                    location.getId(),
+                    location.getCode(),
+                    location.isActive(),
+                    location.isActive() && location.isOperational()))
         .toList();
   }
 

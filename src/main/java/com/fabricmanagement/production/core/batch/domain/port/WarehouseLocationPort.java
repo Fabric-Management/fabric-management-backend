@@ -48,4 +48,11 @@ public interface WarehouseLocationPort {
 
   /** Resolves minimal location labels in one tenant-scoped bulk read. */
   List<WarehouseLocationRef> findLocationRefs(UUID tenantId, Collection<UUID> locationIds);
+
+  /**
+   * The state of the tenant's locations among {@code locationIds}, active or not, in one
+   * tenant-scoped bulk read. An id the tenant does not have is simply absent from the result, the
+   * same whether it never existed or belongs to another tenant.
+   */
+  List<WarehouseLocationState> findLocationStates(UUID tenantId, Collection<UUID> locationIds);
 }

@@ -2,8 +2,8 @@ package com.fabricmanagement.platform.user.app;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.verifyNoInteractions;
 
+import com.fabricmanagement.common.infrastructure.events.DomainEvent;
 import com.fabricmanagement.common.infrastructure.events.DomainEventPublisher;
 import com.fabricmanagement.common.infrastructure.persistence.TenantContext;
 import com.fabricmanagement.common.infrastructure.security.AuthenticatedUserContext;
@@ -26,11 +26,14 @@ import com.fabricmanagement.platform.user.infra.repository.RoleRepository;
 import com.fabricmanagement.platform.user.infra.repository.UserRepository;
 import com.fabricmanagement.testsupport.AbstractIntegrationTest;
 import com.fabricmanagement.testsupport.CompletedCompanyOnboardingFixture;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -98,7 +101,7 @@ class OnboardingAuthorisationIT extends AbstractIntegrationTest {
         .isEqualTo("Hawthorn Weaving Ltd");
     assertThat(users.findByTenantIdAndId(tenant, actor).orElseThrow().getOnboardingCompletedAt())
         .isNull();
-    verifyNoInteractions(events);
+    assertThat(publishedFor(tenant)).isEmpty();
   }
 
   @Test
@@ -177,5 +180,22 @@ class OnboardingAuthorisationIT extends AbstractIntegrationTest {
         .isInstanceOfSatisfying(
             PlatformDomainException.class,
             failure -> assertThat(failure.getHttpStatus()).isEqualTo(403));
+  }
+
+  /**
+   * Events published for this test's tenant. The application context keeps its schedulers and
+   * module listeners running, and they can publish for tenants that earlier test classes left in
+   * the shared database (a flowboard task, for example); those events are not this request's.
+   */
+  private List<DomainEvent> publishedFor(UUID tenantId) {
+    return Mockito.mockingDetails(events).getInvocations().stream()
+        .flatMap(invocation -> Arrays.stream(invocation.getArguments()))
+        .flatMap(
+            argument ->
+                argument instanceof DomainEvent[] many ? Arrays.stream(many) : Stream.of(argument))
+        .filter(DomainEvent.class::isInstance)
+        .map(DomainEvent.class::cast)
+        .filter(event -> tenantId.equals(event.getTenantId()))
+        .toList();
   }
 }
