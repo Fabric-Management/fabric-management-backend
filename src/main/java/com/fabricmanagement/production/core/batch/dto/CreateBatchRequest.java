@@ -1,6 +1,7 @@
 package com.fabricmanagement.production.core.batch.dto;
 
 import com.fabricmanagement.product.core.domain.ProductType;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.attributes.FiberAttributes;
 import com.fabricmanagement.production.core.batch.domain.attributes.YarnAttributes;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -24,6 +25,11 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @Schema(description = "Request object for creating a new product batch")
 public class CreateBatchRequest {
+  @NotNull
+  @Schema(
+      description = "Immutable lot tracking method. Select UNIT before registering physical units.",
+      requiredMode = Schema.RequiredMode.REQUIRED)
+  private BatchTrackingMode trackingMode;
 
   @Schema(description = "Optimistic locking version")
   private Long version;

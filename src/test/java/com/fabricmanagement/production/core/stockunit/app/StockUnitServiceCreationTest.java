@@ -11,6 +11,7 @@ import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.product.qualitygrade.app.QualityGradeService;
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.port.WarehouseLocationPort;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
 import com.fabricmanagement.production.core.stockunit.domain.PackageType;
@@ -21,7 +22,6 @@ import com.fabricmanagement.production.core.stockunit.infra.repository.StockUnit
 import com.fabricmanagement.production.core.stockunit.infra.repository.StockUnitRepository;
 import java.math.BigDecimal;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -44,19 +44,20 @@ class StockUnitServiceCreationTest {
   @Mock private StockUnitAuditLogRepository auditLogRepository;
   @Mock private ApplicationEventPublisher eventPublisher;
   @Mock private WarehouseLocationPort warehouseLocationPort;
+  @Mock private StockUnitAllocationLedger ledger;
   @InjectMocks private StockUnitService service;
 
   @BeforeEach
   void setUp() {
     TenantContext.setCurrentTenantId(TENANT_ID);
     TenantContext.setCurrentUserId(UUID.randomUUID());
-    Batch batch = new Batch();
+    Batch batch = Batch.builder().trackingMode(BatchTrackingMode.UNIT).build();
     batch.setId(BATCH_ID);
     batch.setTenantId(TENANT_ID);
     batch.setStatus(BatchStatus.AVAILABLE);
     batch.setReservedQuantity(BigDecimal.ZERO);
     batch.setConsumedQuantity(BigDecimal.ZERO);
-    when(batchRepository.findByIdAndTenantId(BATCH_ID, TENANT_ID)).thenReturn(Optional.of(batch));
+    when(ledger.lockLot(TENANT_ID, BATCH_ID)).thenReturn(batch);
     when(stockUnitRepository.countQualityDispositions(TENANT_ID, BATCH_ID))
         .thenReturn(List.of(pendingCount(1)));
     when(stockUnitRepository.save(any(StockUnit.class)))

@@ -14,6 +14,7 @@ import com.fabricmanagement.production.core.batch.app.BatchService;
 import com.fabricmanagement.production.core.batch.domain.BatchCertificateKind;
 import com.fabricmanagement.production.core.batch.domain.BatchCertificationScope;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.dto.AddBatchCertificationRequest;
 import com.fabricmanagement.production.core.batch.dto.BatchCertificationDto;
 import com.fabricmanagement.production.core.batch.dto.BatchDto;
@@ -300,6 +301,7 @@ public class PlaygroundFiberFixtureService {
         batchService
             .create(
                 CreateBatchRequest.builder()
+                    .trackingMode(BatchTrackingMode.UNIT)
                     .productId(productId)
                     .productType(ProductType.FIBER)
                     .batchCode(fixture.code())

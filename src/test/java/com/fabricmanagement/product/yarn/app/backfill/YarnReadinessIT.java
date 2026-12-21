@@ -360,9 +360,9 @@ class YarnReadinessIT extends AbstractIntegrationTest {
     UUID id = UUID.randomUUID();
     jdbc.update(
         "INSERT INTO production.production_execution_batch "
-            + "(id, tenant_id, uid, created_at, updated_at, product_id, product_type, batch_code, "
+            + "(tracking_mode, id, tenant_id, uid, created_at, updated_at, product_id, product_type, batch_code, "
             + "quantity, reserved_quantity, consumed_quantity, waste_quantity, unit, status, is_active) "
-            + "VALUES (?, ?, ?, NOW(), NOW(), ?, 'YARN', ?, 1, 0, 0, 0, 'KG', 'AVAILABLE', TRUE)",
+            + "VALUES ('QUANTITY', ?, ?, ?, NOW(), NOW(), ?, 'YARN', ?, 1, 0, 0, 0, 'KG', 'AVAILABLE', TRUE)",
         id,
         tenantId,
         "YRD-BATCH-" + id,

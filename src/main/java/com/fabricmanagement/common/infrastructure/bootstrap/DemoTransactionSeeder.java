@@ -11,6 +11,7 @@ import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.product.core.dto.ProductDto;
 import com.fabricmanagement.production.core.batch.app.BatchService;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.dto.CreateBatchRequest;
 import com.fabricmanagement.production.core.workorder.app.WorkOrderService;
 import com.fabricmanagement.production.core.workorder.domain.WorkOrderModuleType;
@@ -196,6 +197,7 @@ public class DemoTransactionSeeder {
 
             CreateBatchRequest batchReq =
                 CreateBatchRequest.builder()
+                    .trackingMode(BatchTrackingMode.QUANTITY)
                     .productId(fiber1.getId())
                     .productType(ProductType.FIBER)
                     .batchCode("B-DEMO-" + LocalDate.now().getYear() + "-001")

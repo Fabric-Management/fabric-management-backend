@@ -15,6 +15,7 @@ import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.production.core.batch.app.BatchPrimaryMeasureService;
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.PrimaryMeasure;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
 import com.fabricmanagement.production.core.stockunit.domain.StockUnitStatus;
@@ -64,11 +65,14 @@ class StockUnitReconciliationServiceTest {
   @Test
   void skipsNonWeightAndUnsupportedBatchesWithoutInterruptingWeightReconciliation(
       CapturedOutput output) {
-    Batch fabric = batch("FABRIC-1", ProductType.FABRIC, "M", "10", "0", "0");
-    Batch yarn = batch("YARN-1", ProductType.YARN, "KG", "8", "0", "0");
-    Batch chemical = batch("CHEM-1", ProductType.CHEMICAL, "L", "4", "0", "0");
-    Batch fiber = batch("FIBER-1", ProductType.FIBER, "KG", "6", "1", "0");
-    Batch consumable = batch("CONS-1", ProductType.CONSUMABLE, "PCS", "3", "0", "0");
+    Batch fabric =
+        batch(BatchTrackingMode.UNIT, "FABRIC-1", ProductType.FABRIC, "M", "10", "0", "0");
+    Batch yarn = batch(BatchTrackingMode.UNIT, "YARN-1", ProductType.YARN, "KG", "8", "0", "0");
+    Batch chemical =
+        batch(BatchTrackingMode.UNIT, "CHEM-1", ProductType.CHEMICAL, "L", "4", "0", "0");
+    Batch fiber = batch(BatchTrackingMode.UNIT, "FIBER-1", ProductType.FIBER, "KG", "6", "1", "0");
+    Batch consumable =
+        batch(BatchTrackingMode.UNIT, "CONS-1", ProductType.CONSUMABLE, "PCS", "3", "0", "0");
     activeLots(fabric, yarn, chemical, fiber, consumable);
     trackedByUnit(fabric, yarn, chemical, fiber, consumable);
     when(primaryMeasureService.primaryMeasure(ProductType.FABRIC))
@@ -108,7 +112,8 @@ class StockUnitReconciliationServiceTest {
 
   @Test
   void aLotThatNeverHadUnitsIsNotComparedWithUnits(CapturedOutput output) {
-    Batch scalar = batch("FIBER-SCALAR", ProductType.FIBER, "KG", "290", "5", "0");
+    Batch scalar =
+        batch(BatchTrackingMode.QUANTITY, "FIBER-SCALAR", ProductType.FIBER, "KG", "290", "5", "0");
     activeLots(scalar);
     when(stockUnitRepository.existsByTenantIdAndBatchId(TENANT_ID, scalar.getId()))
         .thenReturn(false);
@@ -124,10 +129,37 @@ class StockUnitReconciliationServiceTest {
   }
 
   @Test
+  void unexpectedUnitsDoNotConvertAQuantityLot(CapturedOutput output) {
+    Batch scalar =
+        batch(BatchTrackingMode.QUANTITY, "OUT-1", ProductType.YARN, "KG", "5", "0", "0");
+    activeLots(scalar);
+    when(stockUnitRepository.existsByTenantIdAndBatchId(TENANT_ID, scalar.getId()))
+        .thenReturn(true);
+    service.reconcileAllTenants();
+    assertThat(output.getAll()).contains("UNEXPECTED_UNITS");
+    verify(stockUnitRepository, never()).sumCurrentWeightByBatchId(any(), any(), any());
+    verify(batchRepository, never()).save(any(Batch.class));
+  }
+
+  @Test
+  void onlyUnstartedOutputCanHaveNoUnitHistory(CapturedOutput output) {
+    Batch pending =
+        batch(BatchTrackingMode.UNIT, "PENDING-1", ProductType.YARN, "KG", "0", "0", "0");
+    pending.setSourceType(
+        com.fabricmanagement.production.core.batch.domain.BatchSourceType.INTERNAL_PRODUCTION);
+    pending.setSourceId(UUID.randomUUID());
+    Batch lost = batch(BatchTrackingMode.UNIT, "MISSING-1", ProductType.YARN, "KG", "5", "0", "0");
+    activeLots(pending, lost);
+    service.reconcileAllTenants();
+    assertThat(output.getAll()).contains("MISSING_UNITS", "batch=MISSING-1", "1 incomplete lots");
+    verify(batchRepository, never()).save(any(Batch.class));
+  }
+
+  @Test
   void aTrackedLotWithoutActiveUnitsIsReportedAsIncomplete(CapturedOutput output) {
-    Batch lost = batch("FIBER-LOST", ProductType.FIBER, "KG", "500", "0", "0");
+    Batch lost =
+        batch(BatchTrackingMode.UNIT, "FIBER-LOST", ProductType.FIBER, "KG", "500", "0", "0");
     activeLots(lost);
-    when(stockUnitRepository.existsByTenantIdAndBatchId(TENANT_ID, lost.getId())).thenReturn(true);
     when(stockUnitRepository.existsByTenantIdAndBatchIdAndIsActiveTrue(TENANT_ID, lost.getId()))
         .thenReturn(false);
 
@@ -136,7 +168,7 @@ class StockUnitReconciliationServiceTest {
     verify(stockUnitRepository, never()).sumCurrentWeightByBatchId(any(), any(), any());
     verify(batchRepository, never()).save(any(Batch.class));
     assertThat(output.getAll())
-        .contains("Reconciliation incomplete (stock units missing)")
+        .contains("Reconciliation incomplete (MISSING_UNITS)")
         .contains("batch=FIBER-LOST")
         .contains("0 discrepancies, 1 incomplete lots");
   }
@@ -144,8 +176,10 @@ class StockUnitReconciliationServiceTest {
   @Test
   void theComparisonCountsEveryExitAndNeverCorrectsTheLot(CapturedOutput output) {
     // 10 kg, 2 drawn and 1 destroyed: 7 kg is present.
-    Batch matching = batch("YARN-2", ProductType.YARN, "KG", "10", "2", "1");
-    Batch differing = batch("YARN-3", ProductType.YARN, "KG", "10", "2", "1");
+    Batch matching =
+        batch(BatchTrackingMode.UNIT, "YARN-2", ProductType.YARN, "KG", "10", "2", "1");
+    Batch differing =
+        batch(BatchTrackingMode.UNIT, "YARN-3", ProductType.YARN, "KG", "10", "2", "1");
     activeLots(matching, differing);
     trackedByUnit(matching, differing);
     when(primaryMeasureService.primaryMeasure(ProductType.YARN)).thenReturn(PrimaryMeasure.WEIGHT);
@@ -186,13 +220,13 @@ class StockUnitReconciliationServiceTest {
 
   private void trackedByUnit(Batch... lots) {
     for (Batch lot : lots) {
-      when(stockUnitRepository.existsByTenantIdAndBatchId(TENANT_ID, lot.getId())).thenReturn(true);
       when(stockUnitRepository.existsByTenantIdAndBatchIdAndIsActiveTrue(TENANT_ID, lot.getId()))
           .thenReturn(true);
     }
   }
 
   private static Batch batch(
+      BatchTrackingMode mode,
       String code,
       ProductType productType,
       String unit,
@@ -201,6 +235,7 @@ class StockUnitReconciliationServiceTest {
       String disposedQuantity) {
     Batch batch =
         Batch.builder()
+            .trackingMode(mode)
             .productId(UUID.randomUUID())
             .productType(productType)
             .batchCode(code)

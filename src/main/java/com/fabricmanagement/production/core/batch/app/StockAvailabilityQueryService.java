@@ -5,6 +5,7 @@ import com.fabricmanagement.product.qualitygrade.api.query.QualityGradeQueryServ
 import com.fabricmanagement.product.qualitygrade.api.query.QualityGradeQueryService.QualityGradeReference;
 import com.fabricmanagement.production.core.batch.app.BatchCommitmentQuantityService.UnitMismatch;
 import com.fabricmanagement.production.core.batch.domain.Batch;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.BatchUnitMismatchSource;
 import com.fabricmanagement.production.core.batch.domain.PrimaryMeasure;
 import com.fabricmanagement.production.core.batch.domain.exception.StockAvailabilityFilterException;
@@ -176,8 +177,6 @@ public class StockAvailabilityQueryService {
       return Map.of();
     }
     List<UUID> batchIds = batches.stream().map(Batch::getId).toList();
-    Set<UUID> pieceBackedBatchIds =
-        stockUnitRepository.findBatchIdsWithActiveStockUnits(tenantId, batchIds);
     Map<UUID, List<StockUnitRepository.AvailabilityVectorRow>> vectorRows =
         stockUnitRepository.findAvailabilityVectorRows(tenantId, batchIds).stream()
             .collect(Collectors.groupingBy(StockUnitRepository.AvailabilityVectorRow::getBatchId));
@@ -226,7 +225,7 @@ public class StockAvailabilityQueryService {
                     computeLot(
                         tenantId,
                         batch,
-                        pieceBackedBatchIds.contains(batch.getId()),
+                        batch.getTrackingMode() != BatchTrackingMode.QUANTITY,
                         filter,
                         vectorRows.getOrDefault(batch.getId(), List.of()),
                         pieceRows.getOrDefault(batch.getId(), List.of()),

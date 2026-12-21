@@ -23,6 +23,7 @@ import com.fabricmanagement.product.qualitygrade.app.QualityGradeService;
 import com.fabricmanagement.production.core.batch.app.BatchService;
 import com.fabricmanagement.production.core.batch.app.LotEvidenceService;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.dto.BatchDto;
 import com.fabricmanagement.production.core.batch.dto.CreateBatchRequest;
 import com.fabricmanagement.production.core.batch.dto.LotEvidenceDtos;
@@ -265,6 +266,7 @@ public class FabricStockDemoSeeder {
     BatchDto batch =
         batches.create(
             CreateBatchRequest.builder()
+                .trackingMode(BatchTrackingMode.UNIT)
                 .productId(product.getId())
                 .productType(ProductType.FABRIC)
                 .colorId(colour)

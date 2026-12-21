@@ -5,6 +5,7 @@ import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.production.core.batch.app.BatchPrimaryMeasureService;
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchReservation;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.PrimaryMeasure;
 import com.fabricmanagement.production.core.batch.domain.event.BatchReservationReleasedEvent;
 import com.fabricmanagement.production.core.batch.domain.event.BatchReservedEvent;
@@ -90,9 +91,9 @@ public class StockUnitAllocationLedger {
 
   // ── Tracked by unit: one predicate for reads and writes ───────────────────
 
-  /** A lot is tracked by unit when it has any active stock unit (ADR-0011 Amendment 3 §A). */
+  /** Unit visibility cannot change the method declared at birth (ADR-0017). */
   public boolean isTrackedByUnit(UUID tenantId, UUID batchId) {
-    return batchId != null && units.existsByTenantIdAndBatchIdAndIsActiveTrue(tenantId, batchId);
+    return batchId != null && trackedBatchIds(tenantId, List.of(batchId)).contains(batchId);
   }
 
   /** The same predicate for a page of lots, in one query. */
@@ -100,17 +101,23 @@ public class StockUnitAllocationLedger {
     if (batchIds == null || batchIds.isEmpty()) {
       return Set.of();
     }
-    return units.findBatchIdsWithActiveStockUnits(tenantId, batchIds);
+    return batches.findIdsByTrackingMode(tenantId, batchIds, BatchTrackingMode.UNIT);
   }
 
   /** Refuses a quantity-only reservation or consumption of a lot that is tracked by unit. */
   public void assertQuantityPathAllowed(UUID tenantId, Batch lot) {
-    if (isTrackedByUnit(tenantId, lot.getId())) {
+    if (lot.getTrackingMode() != BatchTrackingMode.QUANTITY) {
       throw refusals.trackedByUnit(lot.getBatchCode());
     }
   }
 
   // ── Locks ─────────────────────────────────────────────────────────────────
+
+  /** Lock all input lots together before validating any individual blend input. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void lockBlendInputs(Collection<UUID> ids) {
+    ownership.lockLots(ids);
+  }
 
   /** Stock gate, product, then the lot row; a lot of another tenant is not found. */
   @Transactional(propagation = Propagation.MANDATORY)

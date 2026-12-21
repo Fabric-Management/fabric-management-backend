@@ -168,6 +168,11 @@ public class GoodsReceiptService {
             receipt.getSourceType(), receipt.getSourceId(), receipt.getSourceLineId());
     validatePurchaseEntityItemLengths(purchaseProductType, items);
 
+    if (receipt.getSourceType()
+            == com.fabricmanagement.production.core.goodsreceipt.domain.GoodsReceiptSourceType.BATCH
+        && !batchQueryService.acceptsStockUnits(receipt.getSourceId())) {
+      throw new GoodsReceiptDomainException("Receipt items require a unit-tracked lot");
+    }
     receipt.setStatus(GoodsReceiptStatus.CONFIRMED);
     GoodsReceipt saved = receiptRepository.save(receipt);
 

@@ -108,8 +108,18 @@ class LotTransferIT extends UnitStockITSupport {
   // ── A lot with stock units ────────────────────────────────────────────────
 
   @Test
-  void aLotWithStockUnitsIsNotMovedByQuantity() {
+  void aUnitLotCannotMoveByQuantityAfterAllUnitsAreHidden() {
     Lot lot = releasedLotAt(store, "250", "250");
+    nativeUpdate("update production.stock_unit set is_active=false where batch_id=?1", lot.id());
+    assertUnitTransferRequired(lot);
+  }
+
+  @Test
+  void aLotWithStockUnitsIsNotMovedByQuantity() {
+    assertUnitTransferRequired(releasedLotAt(store, "250", "250"));
+  }
+
+  private void assertUnitTransferRequired(Lot lot) {
     Map<String, Object> before = stockSnapshot(lot.id());
     Map<String, Object> placeBefore = placement(lot.id());
 

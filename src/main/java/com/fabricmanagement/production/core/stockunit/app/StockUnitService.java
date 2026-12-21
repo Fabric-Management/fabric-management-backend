@@ -7,6 +7,7 @@ import com.fabricmanagement.product.qualitygrade.app.QualityGradeService;
 import com.fabricmanagement.product.qualitygrade.domain.QualityGrade;
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.event.BatchAdjustedEvent;
 import com.fabricmanagement.production.core.batch.domain.event.BatchConsumedEvent;
 import com.fabricmanagement.production.core.batch.domain.event.BatchDisposedEvent;
@@ -112,7 +113,7 @@ public class StockUnitService {
 
     UUID tenantId = TenantContext.requireTenantId();
     UUID actorId = TenantContext.getCurrentUserId();
-    Batch batch = batchId == null ? null : loadBatch(batchId, tenantId);
+    Batch batch = batchId == null ? null : lockUnitLot(batchId, tenantId);
 
     StockUnit created =
         internalCreate(
@@ -1008,7 +1009,7 @@ public class StockUnitService {
   public List<StockUnit> createBulk(
       UUID batchId, List<CreateStockUnitRequest> requests, UUID actorId) {
     UUID tenantId = TenantContext.requireTenantId();
-    Batch batch = batchId == null ? null : loadBatch(batchId, tenantId);
+    Batch batch = batchId == null ? null : lockUnitLot(batchId, tenantId);
 
     List<StockUnit> created =
         requests.stream()
@@ -1068,10 +1069,12 @@ public class StockUnitService {
         .orElseThrow(() -> new NotFoundException("Batch not found: " + batchId));
   }
 
-  private Batch loadBatch(UUID batchId, UUID tenantId) {
-    return batchRepository
-        .findByIdAndTenantId(batchId, tenantId)
-        .orElseThrow(() -> new NotFoundException("Batch not found: " + batchId));
+  private Batch lockUnitLot(UUID batchId, UUID tenantId) {
+    Batch lot = ledger.lockLot(tenantId, batchId);
+    if (lot.getTrackingMode() != BatchTrackingMode.UNIT) {
+      throw new StockUnitDomainException("Stock units require a unit-tracked lot");
+    }
+    return lot;
   }
 
   private void projectQualityAfterBirth(Batch batch, UUID tenantId) {

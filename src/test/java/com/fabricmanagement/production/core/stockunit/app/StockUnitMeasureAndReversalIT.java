@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.production.common.exception.StockRefusalException;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.dto.CreateBatchRequest;
 import com.fabricmanagement.production.core.stockunit.domain.exception.StockUnitHeldException;
 import com.fabricmanagement.production.core.workorder.domain.WorkOrderStatus;
@@ -124,6 +125,7 @@ class StockUnitMeasureAndReversalIT extends UnitStockITSupport {
         batches
             .create(
                 CreateBatchRequest.builder()
+                    .trackingMode(BatchTrackingMode.UNIT)
                     .productId(cottonProductId)
                     .productType(ProductType.FIBER)
                     .batchCode(nextLotCode())

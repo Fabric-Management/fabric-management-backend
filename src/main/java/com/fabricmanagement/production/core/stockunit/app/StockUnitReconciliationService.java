@@ -5,9 +5,12 @@ import com.fabricmanagement.common.infrastructure.tenant.TenantQueryPort;
 import com.fabricmanagement.common.infrastructure.tenant.TenantReference;
 import com.fabricmanagement.production.core.batch.app.BatchPrimaryMeasureService;
 import com.fabricmanagement.production.core.batch.domain.Batch;
+import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.PrimaryMeasure;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
+import com.fabricmanagement.production.core.inventory.domain.LotCustodyCheck.Issue;
 import com.fabricmanagement.production.core.stockunit.infra.repository.StockUnitRepository;
 import java.math.BigDecimal;
 import java.util.List;
@@ -27,11 +30,9 @@ import org.springframework.stereotype.Service;
  *   quantity − consumed − dispatched − disposed  ==  SUM(stockUnit.currentWeight WHERE status NOT DISPOSED)
  * </pre>
  *
- * Reserved stock is still present and counts on both sides. A lot that never had a stock unit is
- * tracked by quantity and has nothing to compare. A lot whose unit records exist but are all
- * inactive cannot be told from a lot that lost its units, so it is reported as incomplete instead
- * of being skipped. Length-based and unsupported primary measures are skipped because {@code
- * currentWeight} is always a weight.
+ * Reserved stock remains present. A quantity lot must have no units. An empty open production lot
+ * can await its first unit. Missing units on a confirmed lot are incomplete evidence. Length and
+ * unsupported measures require a separate comparison.
  */
 @Slf4j
 @Service
@@ -79,14 +80,39 @@ public class StockUnitReconciliationService {
     int measureSkipCount = 0;
 
     for (Batch batch : activeBatches) {
-      // A lot that never had a stock unit is tracked by quantity: its counters are the record.
-      if (!stockUnitRepository.existsByTenantIdAndBatchId(tenantId, batch.getId())) {
+      if (batch.getTrackingMode() == BatchTrackingMode.QUANTITY) {
+        if (stockUnitRepository.existsByTenantIdAndBatchId(tenantId, batch.getId())) {
+          log.warn(
+              "Reconciliation incomplete ({}): tenant={}, batch={}",
+              Issue.UNEXPECTED_UNITS,
+              tenantId,
+              batch.getBatchCode());
+          incompleteCount++;
+        }
+        continue;
+      }
+      if (batch.getTrackingMode() == null) {
+        log.warn(
+            "Reconciliation incomplete ({}): tenant={}, batch={}",
+            Issue.MISSING_TRACKING_MODE,
+            tenantId,
+            batch.getBatchCode());
+        incompleteCount++;
         continue;
       }
       if (!stockUnitRepository.existsByTenantIdAndBatchIdAndIsActiveTrue(tenantId, batch.getId())) {
+        if (batch.getSourceType() == BatchSourceType.INTERNAL_PRODUCTION
+            && batch.getSourceId() != null
+            && batch.getStatus() == BatchStatus.AVAILABLE
+            && batch.getQuantity().signum() == 0
+            && !stockUnitRepository.existsByTenantIdAndBatchId(tenantId, batch.getId())) {
+          log.debug(
+              "Awaiting first output for tenant={}, batch={}", tenantId, batch.getBatchCode());
+          continue;
+        }
         log.warn(
-            "Reconciliation incomplete (stock units missing): tenant={}, batch={}, physical"
-                + " remainder={} {}. The lot has unit records but none is active.",
+            "Reconciliation incomplete ({}): tenant={}, batch={}, physical remainder={} {}",
+            Issue.MISSING_UNITS,
             tenantId,
             batch.getBatchCode(),
             batch.getPhysicalRemainingQuantity(),

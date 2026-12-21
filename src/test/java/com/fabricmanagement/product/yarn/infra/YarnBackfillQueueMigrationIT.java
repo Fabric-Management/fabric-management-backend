@@ -252,9 +252,9 @@ class YarnBackfillQueueMigrationIT {
               + "'{\"schemaVersion\":1,\"candidates\":[{\"rawValue\":\"A\"},{\"rawValue\":\"B\"}]}'::jsonb)");
       statement.execute(
           "INSERT INTO production.production_execution_batch "
-              + "(id, tenant_id, uid, product_id, product_type, batch_code, quantity, "
+              + "(tracking_mode, id, tenant_id, uid, product_id, product_type, batch_code, quantity, "
               + "reserved_quantity, consumed_quantity, waste_quantity, unit, status, is_active) "
-              + "VALUES ('"
+              + "VALUES ('QUANTITY', '"
               + PREEXISTING_BATCH
               + "', '"
               + PREEXISTING_TENANT

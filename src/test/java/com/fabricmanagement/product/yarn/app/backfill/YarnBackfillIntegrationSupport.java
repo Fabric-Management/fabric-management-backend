@@ -68,10 +68,10 @@ abstract class YarnBackfillIntegrationSupport extends AbstractIntegrationTest {
         jdbc -> {
           jdbc.update(
               "INSERT INTO production.production_execution_batch "
-                  + "(id, tenant_id, uid, product_id, product_type, attributes, batch_code, "
+                  + "(tracking_mode, id, tenant_id, uid, product_id, product_type, attributes, batch_code, "
                   + "quantity, reserved_quantity, consumed_quantity, waste_quantity, unit, "
                   + "status, is_active, created_at, updated_at) "
-                  + "VALUES (?, ?, ?, ?, 'YARN', CAST(? AS jsonb), ?, 1, 0, 0, 0, 'KG', "
+                  + "VALUES ('QUANTITY', ?, ?, ?, ?, 'YARN', CAST(? AS jsonb), ?, 1, 0, 0, 0, 'KG', "
                   + "'AVAILABLE', TRUE, ?, ?)",
               batchId,
               fixture.tenantId(),

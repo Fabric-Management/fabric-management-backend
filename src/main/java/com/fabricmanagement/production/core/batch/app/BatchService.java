@@ -78,6 +78,7 @@ public class BatchService {
     Batch batch =
         Batch.create(
             new CreateBatchCommand(
+                request.getTrackingMode(),
                 tenantId,
                 request.getProductId(),
                 request.getProductType(),
@@ -205,23 +206,11 @@ public class BatchService {
   public BatchDto toBatchDto(Batch batch) {
     BatchDto dto = BatchDto.from(batch);
     dto.setComposition(resolveComposition(batch));
-    dto.setTrackedByUnit(unitLedger.isTrackedByUnit(batch.getTenantId(), batch.getId()));
     return dto;
   }
 
-  /** A list of lots with {@code trackedByUnit} decided for the whole page in one query. */
-  private List<BatchDto> toBatchDtos(UUID tenantId, List<Batch> lots) {
-    Set<UUID> tracked =
-        unitLedger.trackedBatchIds(tenantId, lots.stream().map(Batch::getId).toList());
-    return lots.stream()
-        .map(
-            lot -> {
-              BatchDto dto = BatchDto.from(lot);
-              dto.setComposition(resolveComposition(lot));
-              dto.setTrackedByUnit(tracked.contains(lot.getId()));
-              return dto;
-            })
-        .toList();
+  private List<BatchDto> toBatchDtos(List<Batch> lots) {
+    return lots.stream().map(this::toBatchDto).toList();
   }
 
   @Transactional(readOnly = true)
@@ -229,7 +218,7 @@ public class BatchService {
     UUID tenantId = TenantContext.requireTenantId();
     log.debug("Getting all batches: tenantId={}", tenantId);
 
-    return toBatchDtos(tenantId, batchRepository.findByTenantIdAndIsActiveTrue(tenantId));
+    return toBatchDtos(batchRepository.findByTenantIdAndIsActiveTrue(tenantId));
   }
 
   @Transactional(readOnly = true)
@@ -256,7 +245,7 @@ public class BatchService {
     log.debug("Getting batches by productId: tenantId={}, productId={}", tenantId, productId);
 
     return toBatchDtos(
-        tenantId, batchRepository.findByTenantIdAndProductIdAndIsActiveTrue(tenantId, productId));
+        batchRepository.findByTenantIdAndProductIdAndIsActiveTrue(tenantId, productId));
   }
 
   // ── QC release ─────────────────────────────────────────────────────────────

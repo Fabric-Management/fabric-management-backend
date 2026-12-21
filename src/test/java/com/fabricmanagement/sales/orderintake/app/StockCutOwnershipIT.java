@@ -81,9 +81,9 @@ class StockCutOwnershipIT extends StockCutITSupport {
           jdbc.update(
               """
           insert into production.production_execution_batch
-          (id,tenant_id,uid,product_id,product_type,batch_code,quantity,reserved_quantity,
+          (tracking_mode, id,tenant_id,uid,product_id,product_type,batch_code,quantity,reserved_quantity,
            consumed_quantity,waste_quantity,unit,status)
-          values (?,?,?,?,'FABRIC',?,125,0,0,0,'M','AVAILABLE')
+          values ('UNIT', ?,?,?,?,'FABRIC',?,125,0,0,0,'M','AVAILABLE')
           """,
               cutLot,
               tenant,

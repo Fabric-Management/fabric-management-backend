@@ -32,6 +32,7 @@ import com.fabricmanagement.product.fiber.dto.CreateFiberQualityStandardRequest.
 import com.fabricmanagement.production.core.batch.app.BatchService;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.dto.BatchDto;
 import com.fabricmanagement.production.core.batch.dto.CreateBatchRequest;
 import com.fabricmanagement.production.core.stockunit.app.StockUnitService;
@@ -438,6 +439,7 @@ class FiberMeasurementNotificationIT extends AbstractFabricAppIntegrationTest {
   private BatchDto lot(UUID profileId) {
     return batches.create(
         CreateBatchRequest.builder()
+            .trackingMode(BatchTrackingMode.UNIT)
             .productId(cottonProductId)
             .productType(ProductType.FIBER)
             .batchCode(batchPrefix + ++batchNumber)

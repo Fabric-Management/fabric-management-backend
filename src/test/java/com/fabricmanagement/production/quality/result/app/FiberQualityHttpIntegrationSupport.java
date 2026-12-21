@@ -17,6 +17,7 @@ import com.fabricmanagement.product.core.domain.ProductType;
 import com.fabricmanagement.product.fiber.domain.FiberCatalog;
 import com.fabricmanagement.production.core.batch.app.BatchService;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.dto.CreateBatchRequest;
 import com.fabricmanagement.production.core.stockunit.app.StockUnitService;
 import com.fabricmanagement.production.core.stockunit.domain.PackageType;
@@ -107,6 +108,7 @@ abstract class FiberQualityHttpIntegrationSupport extends AbstractFabricAppInteg
     return batches
         .create(
             CreateBatchRequest.builder()
+                .trackingMode(BatchTrackingMode.UNIT)
                 .productId(cottonProductId)
                 .productType(ProductType.FIBER)
                 .batchCode(batchCode)

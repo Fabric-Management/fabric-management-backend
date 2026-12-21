@@ -6,6 +6,7 @@ import com.fabricmanagement.common.infrastructure.web.exception.NotFoundExceptio
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchSourceType;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.CreateBatchCommand;
 import com.fabricmanagement.production.core.batch.infra.repository.BatchRepository;
 import com.fabricmanagement.production.core.workorder.domain.WorkOrder;
@@ -62,6 +63,7 @@ public class ProductionLotService {
     Batch lot =
         Batch.create(
             new CreateBatchCommand(
+                BatchTrackingMode.UNIT,
                 tenantId,
                 wo.getOutputProductId(),
                 request.productType(),

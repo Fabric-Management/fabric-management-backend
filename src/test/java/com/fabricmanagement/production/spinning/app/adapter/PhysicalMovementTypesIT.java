@@ -94,10 +94,10 @@ class PhysicalMovementTypesIT extends AbstractIntegrationTest {
               "PHY-PRODUCT-" + productId);
           jdbc.update(
               "INSERT INTO production.production_execution_batch "
-                  + "(id, tenant_id, uid, product_id, product_type, batch_code, quantity, "
+                  + "(tracking_mode, id, tenant_id, uid, product_id, product_type, batch_code, quantity, "
                   + "reserved_quantity, consumed_quantity, waste_quantity, unit, status, is_active, "
                   + "created_at, updated_at) "
-                  + "VALUES (?, ?, ?, ?, 'YARN', ?, 1, 0, 0, 0, 'KG', 'AVAILABLE', TRUE, "
+                  + "VALUES ('QUANTITY', ?, ?, ?, ?, 'YARN', ?, 1, 0, 0, 0, 'KG', 'AVAILABLE', TRUE, "
                   + "NOW(), NOW())",
               batchId,
               tenantId,

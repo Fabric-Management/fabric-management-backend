@@ -49,9 +49,9 @@ class FiberUniformityMigrationIT {
                   'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'FIBER-PRODUCT-LEGACY', 'FIBER', 'KG');
 
           INSERT INTO production.production_execution_batch
-            (id, tenant_id, uid, product_id, product_type, batch_code, quantity,
+            (tracking_mode, id, tenant_id, uid, product_id, product_type, batch_code, quantity,
              reserved_quantity, consumed_quantity, waste_quantity, unit, status)
-          VALUES ('aaaaaaaa-0000-4000-8000-000000000003',
+          VALUES ('QUANTITY', 'aaaaaaaa-0000-4000-8000-000000000003',
                   'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'FIBER-BATCH-LEGACY',
                   'aaaaaaaa-0000-4000-8000-000000000002', 'FIBER', 'FIBER-LEGACY',
                   10, 0, 0, 0, 'KG', 'PENDING_QC');

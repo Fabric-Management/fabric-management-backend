@@ -15,6 +15,7 @@ import com.fabricmanagement.product.qualitygrade.api.query.QualityGradeQueryServ
 import com.fabricmanagement.product.qualitygrade.api.query.QualityGradeQueryService.QualityGradeReference;
 import com.fabricmanagement.production.core.batch.domain.Batch;
 import com.fabricmanagement.production.core.batch.domain.BatchStatus;
+import com.fabricmanagement.production.core.batch.domain.BatchTrackingMode;
 import com.fabricmanagement.production.core.batch.domain.BatchUnitMismatchSource;
 import com.fabricmanagement.production.core.batch.domain.exception.StockAvailabilityFilterException;
 import com.fabricmanagement.production.core.batch.dto.StockAvailabilityDtos.PhysicalSource;
@@ -72,7 +73,7 @@ class StockAvailabilityQueryServiceTest {
 
   @Test
   void lotsCanonicalisePhysicalStockAndExposeQualityWithoutQuarantine() {
-    Batch batch = batch("LOT-001", "150", "M");
+    Batch batch = batch(BatchTrackingMode.UNIT, "LOT-001", "150", "M");
     var pageable = PageRequest.of(0, 20);
     var vectorRows =
         List.of(
@@ -133,7 +134,7 @@ class StockAvailabilityQueryServiceTest {
 
   @Test
   void qualityFilterScopesPhysicalPiecesButKeepsLotGrainCommitmentsAndFree() {
-    Batch batch = batch("LOT-001", "150", "M");
+    Batch batch = batch(BatchTrackingMode.UNIT, "LOT-001", "150", "M");
     var pageable = PageRequest.of(0, 20);
     var vectorRows =
         List.of(
@@ -177,8 +178,8 @@ class StockAvailabilityQueryServiceTest {
 
   @Test
   void summaryAggregatesEveryMatchingLotForThePagedProduct() {
-    Batch first = batch("LOT-001", "100", "M");
-    Batch second = batch("LOT-002", "200", "M");
+    Batch first = batch(BatchTrackingMode.QUANTITY, "LOT-001", "100", "M");
+    Batch second = batch(BatchTrackingMode.QUANTITY, "LOT-002", "200", "M");
     var pageable = PageRequest.of(0, 1);
     ProductType type = ProductType.FABRIC;
     when(batchRepository.findAvailabilityProducts(
@@ -238,9 +239,10 @@ class StockAvailabilityQueryServiceTest {
         .isInstanceOf(StockAvailabilityFilterException.class);
   }
 
-  private Batch batch(String code, String quantity, String unit) {
+  private Batch batch(BatchTrackingMode mode, String code, String quantity, String unit) {
     Batch batch =
         Batch.builder()
+            .trackingMode(mode)
             .productId(PRODUCT_ID)
             .productType(ProductType.FABRIC)
             .colorId(COLOR_ID)
