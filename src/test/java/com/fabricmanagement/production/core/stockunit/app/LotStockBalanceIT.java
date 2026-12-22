@@ -391,6 +391,9 @@ class LotStockBalanceIT extends UnitStockITSupport {
     long many = statementsForATenantRead();
 
     assertThat(many).isEqualTo(few);
+    // At least one custody page and its reservations, links and dispatches: the statements run
+    // with plain JDBC are counted too (TD-171).
+    assertThat(few).isGreaterThanOrEqualTo(4);
   }
 
   @Test

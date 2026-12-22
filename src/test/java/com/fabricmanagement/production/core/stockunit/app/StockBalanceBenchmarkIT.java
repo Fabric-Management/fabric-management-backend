@@ -124,15 +124,14 @@ class StockBalanceBenchmarkIT extends UnitStockITSupport {
     seedCheck(home);
 
     Random random = new Random(17);
-    section("Single reader, first call then steady state (milliseconds)");
-    table();
-    time("1 product", 200, () -> products.productsOf(home, List.of(pick(productIds, random))));
-    time("20 products", 200, () -> products.productsOf(home, pickMany(productIds, 20, random)));
-    time(
+    Map<String, Supplier<?>> shapes = new LinkedHashMap<>();
+    shapes.put("1 product", () -> products.productsOf(home, List.of(pick(productIds, random))));
+    shapes.put("20 products", () -> products.productsOf(home, pickMany(productIds, 20, random)));
+    shapes.put(
         "location page of " + LOCATION_PAGE,
-        200,
         () -> locationStock.pageAt(home, pick(locationIds, random), null, LOCATION_PAGE));
-    time("location page after a cursor", 200, () -> laterPage(home, pick(locationIds, random)));
+    shapes.put("location page after a cursor", () -> laterPage(home, pick(locationIds, random)));
+    singleReader(shapes, random);
 
     mixedLoad(home, productIds, locationIds, seconds);
     plans(home, productIds, locationIds);
@@ -264,13 +263,45 @@ class StockBalanceBenchmarkIT extends UnitStockITSupport {
     report.append("| Read | first | p50 | p95 | max | runs |\n|---|---|---|---|---|---|\n");
   }
 
-  private void time(String read, int runs, Supplier<?> call) {
-    long first = nanos(call);
-    List<Long> samples = new ArrayList<>();
-    for (int run = 0; run < runs; run++) {
-      samples.add(nanos(call));
+  /**
+   * One reader, shape by shape. The first call of each shape after seeding is reported once. Each
+   * repetition then warms up on all shapes for {@code stock.benchmark.warmup-seconds} (default 60)
+   * and records {@code stock.benchmark.runs} requests per shape (default 1,000); repetitions
+   * ({@code stock.benchmark.repetitions}, default 3) are reported separately, never pooled.
+   */
+  private void singleReader(Map<String, Supplier<?>> shapes, Random random) {
+    int repetitions = Integer.getInteger("stock.benchmark.repetitions", 3);
+    int runs = Integer.getInteger("stock.benchmark.runs", 1_000);
+    int warmup = Integer.getInteger("stock.benchmark.warmup-seconds", 60);
+    Map<String, Long> first = new LinkedHashMap<>();
+    shapes.forEach((read, call) -> first.put(read, nanos(call)));
+    section("Single reader (milliseconds)");
+    report.append(
+        String.format(
+            Locale.ROOT,
+            "%d repetitions; each warms up for %d s on all shapes, then records %d requests per"
+                + " shape. \"first\" is the first call after seeding.%n%n",
+            repetitions,
+            warmup,
+            runs));
+    table();
+    List<Supplier<?>> calls = List.copyOf(shapes.values());
+    for (int repetition = 1; repetition <= repetitions; repetition++) {
+      long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(warmup);
+      while (System.nanoTime() < until) {
+        nanos(calls.get(random.nextInt(calls.size())));
+      }
+      for (Map.Entry<String, Supplier<?>> shape : shapes.entrySet()) {
+        List<Long> samples = new ArrayList<>(runs);
+        for (int run = 0; run < runs; run++) {
+          samples.add(nanos(shape.getValue()));
+        }
+        row(
+            shape.getKey() + " — run " + repetition,
+            repetition == 1 ? first.get(shape.getKey()) : -1,
+            samples);
+      }
     }
-    row(read, first, samples);
   }
 
   private void row(String read, long first, List<Long> samples) {
@@ -439,7 +470,7 @@ class StockBalanceBenchmarkIT extends UnitStockITSupport {
             "tenant",
             tenant,
             "products",
-            List.of(product),
+            new UUID[] {product},
             "after",
             nil,
             "limit",
@@ -451,7 +482,7 @@ class StockBalanceBenchmarkIT extends UnitStockITSupport {
             "tenant",
             tenant,
             "products",
-            twenty,
+            twenty.toArray(new UUID[0]),
             "after",
             nil,
             "limit",
@@ -463,19 +494,19 @@ class StockBalanceBenchmarkIT extends UnitStockITSupport {
     plan(
         "Lots and units of a location page",
         LotCustodyEvidenceService.NAMED_LOTS,
-        Map.of("tenant", tenant, "ids", pageLots));
+        Map.of("tenant", tenant, "ids", pageLots.toArray(new UUID[0])));
     plan(
         "Reservations of a page",
         LotStockBalanceService.RESERVATIONS,
-        Map.of("tenant", tenant, "ids", pageLots));
+        Map.of("tenant", tenant, "ids", pageLots.toArray(new UUID[0])));
     plan(
         "Unit links of a page",
         LotStockBalanceService.LINKS,
-        Map.of("tenant", tenant, "ids", pageLots));
+        Map.of("tenant", tenant, "ids", pageLots.toArray(new UUID[0])));
     plan(
         "Dispatch movements of a page",
         LotStockBalanceService.DISPATCHES,
-        Map.of("tenant", tenant, "ids", pageLots));
+        Map.of("tenant", tenant, "ids", pageLots.toArray(new UUID[0])));
   }
 
   @SuppressWarnings("unchecked")
@@ -483,13 +514,20 @@ class StockBalanceBenchmarkIT extends UnitStockITSupport {
     TransactionTemplate read = new TransactionTemplate(transactionManager);
     read.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
     read.setReadOnly(true);
-    List<Object> lines =
-        read.execute(
-            status -> {
-              Query query = entityManager.createNativeQuery("EXPLAIN (ANALYZE, BUFFERS) " + sql);
-              parameters.forEach(query::setParameter);
-              return query.getResultList();
-            });
+    List<Object> lines;
+    try {
+      lines =
+          read.execute(
+              status -> {
+                Query query = entityManager.createNativeQuery("EXPLAIN (ANALYZE, BUFFERS) " + sql);
+                parameters.forEach(query::setParameter);
+                return query.getResultList();
+              });
+    } catch (RuntimeException failed) {
+      report.append("### ").append(name).append("\n\nNot captured: ").append(failed.getMessage());
+      report.append("\n\n");
+      return;
+    }
     report.append("### ").append(name).append("\n\n```\n");
     lines.forEach(line -> report.append(line).append('\n'));
     report.append("```\n\n");
